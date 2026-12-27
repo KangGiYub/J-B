@@ -1,7 +1,7 @@
 // =========================================================
 // [필수 설정] 본인의 Supabase URL과 ANON KEY를 입력하세요.
 // =========================================================
-const SUPABASE_URL = 'https://supabase.co';
+const SUPABASE_URL = 'https://ouakocydhdozejgggcbh.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_1YLrlWOiF0k7vQ2UeZnMhA_Jyq6jIn7';
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
