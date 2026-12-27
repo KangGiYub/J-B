@@ -1,0 +1,481 @@
+// =========================================================
+// [필수 설정] 본인의 Supabase URL과 ANON KEY를 입력하세요.
+// =========================================================
+const SUPABASE_URL = '여기에_SUPABASE_URL_입력';
+const SUPABASE_ANON_KEY = '여기에_SUPABASE_ANON_KEY_입력';
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// 전역 상태 데이터
+let itemsData = [];
+let staffData = [];
+let ordersData = [];
+let settingsMap = { discord_webhook: '', admin_password: '0614' };
+let currentCategory = '전체';
+
+// 초기 실행 및 실시간 구독
+document.addEventListener('DOMContentLoaded', async () => {
+    await fetchAllData();
+    subscribeRealtime();
+});
+
+async function fetchAllData() {
+    const [itemsRes, staffRes, ordersRes, settingsRes] = await Promise.all([
+        db.from('jb_items').select('*').order('id', { ascending: true }),
+        db.from('jb_staff').select('*').order('is_online', { ascending: false }).order('id', { ascending: true }),
+        db.from('jb_orders').select('*').order('id', { ascending: false }),
+        db.from('jb_settings').select('*')
+    ]);
+
+    if (itemsRes.data) itemsData = itemsRes.data;
+    if (staffRes.data) staffData = staffRes.data;
+    if (ordersRes.data) ordersData = ordersRes.data;
+    if (settingsRes.data) {
+        settingsRes.data.forEach(row => { settingsMap[row.key] = row.value; });
+    }
+
+    renderAll();
+}
+
+function subscribeRealtime() {
+    db.channel('jb-holdings-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jb_items' }, fetchAllData)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jb_staff' }, fetchAllData)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jb_orders' }, fetchAllData)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jb_settings' }, fetchAllData)
+        .subscribe();
+}
+
+function renderAll() {
+    renderPublicItems();
+    renderPublicStaff();
+    renderOrderItemSelect();
+    renderAdminItems();
+    renderAdminStaff();
+    renderAdminOrders();
+    
+    const webhookInput = document.getElementById('setting-webhook-url');
+    if (webhookInput) webhookInput.value = settingsMap.discord_webhook || '';
+}
+
+// =========================================================
+// 1. 고객용 화면 렌더링 & 기능
+// =========================================================
+function filterCategory(cat) {
+    currentCategory = cat;
+    document.querySelectorAll('.cat-btn').forEach(btn => {
+        if (btn.textContent.trim() === cat) {
+            btn.className = 'cat-btn bg-white text-slate-900 shadow-sm px-3 py-1.5 rounded-md';
+        } else {
+            btn.className = 'cat-btn text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-md';
+        }
+    });
+    renderPublicItems();
+}
+
+function renderPublicItems() {
+    const tbody = document.getElementById('public-items-body');
+    const filtered = currentCategory === '전체' 
+        ? itemsData 
+        : itemsData.filter(i => i.category === currentCategory);
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-400 text-xs">등록된 품목이 없습니다.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = filtered.map(item => {
+        const badgeColor = item.status === '거래가능' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                           item.status === '재고부족' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                           'bg-slate-100 text-slate-600 border-slate-200';
+        return `
+            <tr onclick="selectOrderItem(${item.id})" class="hover:bg-amber-50/50 cursor-pointer transition">
+                <td class="py-3.5 px-4 text-xs font-bold text-slate-500">${item.category}</td>
+                <td class="py-3.5 px-4 font-extrabold text-slate-900">${item.name}</td>
+                <td class="py-3.5 px-4 text-right font-semibold text-emerald-700">${item.buy_price.toLocaleString()}원</td>
+                <td class="py-3.5 px-4 text-right font-semibold text-blue-700">${item.sell_price.toLocaleString()}원</td>
+                <td class="py-3.5 px-4 text-right font-bold text-slate-800">${item.stock.toLocaleString()}개</td>
+                <td class="py-3.5 px-4 text-center">
+                    <span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${badgeColor}">${item.status}</span>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function renderPublicStaff() {
+    const list = document.getElementById('public-staff-list');
+    const onlineCount = staffData.filter(s => s.is_online).length;
+    document.getElementById('online-staff-count').textContent = `${onlineCount}명 근무중`;
+
+    if (staffData.length === 0) {
+        list.innerHTML = `<div class="text-center py-6 text-xs text-slate-400">등록된 담당자가 없습니다.</div>`;
+        return;
+    }
+
+    list.innerHTML = staffData.map(st => `
+        <div class="flex items-center justify-between p-3 rounded-xl border ${st.is_online ? 'bg-slate-50 border-slate-200' : 'bg-slate-50/40 border-slate-100 opacity-60'}">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full ${st.is_online ? 'bg-emerald-500' : 'bg-slate-400'}"></span>
+                    <span class="font-extrabold text-sm text-slate-900">${st.name}</span>
+                    <span class="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">${st.role}</span>
+                </div>
+                <div class="text-[11px] text-slate-500 mt-0.5">${st.department} · ${st.phone}</div>
+            </div>
+            <button onclick="copyPhone('${st.phone}')" class="text-xs font-bold bg-white hover:bg-slate-900 hover:text-white text-slate-700 border border-slate-300 px-2.5 py-1.5 rounded-lg transition shadow-sm">
+                번호 복사
+            </button>
+        </div>
+    `).join('');
+}
+
+function copyPhone(phone) {
+    navigator.clipboard.writeText(phone);
+    alert(`담당자 연락처 [${phone}] 가 복사되었습니다!`);
+}
+
+function renderOrderItemSelect() {
+    const select = document.getElementById('order-item-select');
+    const prevVal = select.value;
+    select.innerHTML = itemsData.map(i => `<option value="${i.id}">${i.name} (매입 ${i.buy_price.toLocaleString()}원 / 판매 ${i.sell_price.toLocaleString()}원)</option>`).join('');
+    if (prevVal && itemsData.some(i => String(i.id) === String(prevVal))) {
+        select.value = prevVal;
+    }
+    calculateOrderTotal();
+}
+
+function selectOrderItem(itemId) {
+    const select = document.getElementById('order-item-select');
+    select.value = itemId;
+    calculateOrderTotal();
+}
+
+function calculateOrderTotal() {
+    const itemId = document.getElementById('order-item-select').value;
+    const qty = parseInt(document.getElementById('order-qty').value) || 0;
+    const orderType = document.querySelector('input[name="orderType"]:checked')?.value || '구매';
+    const item = itemsData.find(i => String(i.id) === String(itemId));
+
+    if (!item) {
+        document.getElementById('order-total-display').textContent = '0 원';
+        return;
+    }
+
+    const unitPrice = orderType === '구매' ? item.sell_price : item.buy_price;
+    const total = unitPrice * qty;
+    document.getElementById('order-total-display').textContent = `${total.toLocaleString()} 원`;
+}
+
+async function submitOrder(e) {
+    e.preventDefault();
+    const itemId = document.getElementById('order-item-select').value;
+    const item = itemsData.find(i => String(i.id) === String(itemId));
+    if (!item) return alert('품목을 먼저 선택해 주세요.');
+
+    const orderType = document.querySelector('input[name="orderType"]:checked').value;
+    const quantity = parseInt(document.getElementById('order-qty').value) || 1;
+    const unitPrice = orderType === '구매' ? item.sell_price : item.buy_price;
+    const totalPrice = unitPrice * quantity;
+    const customerName = document.getElementById('order-customer').value.trim();
+    const customerContact = document.getElementById('order-contact').value.trim();
+
+    const { error } = await db.from('jb_orders').insert([{
+        order_type: orderType,
+        item_name: item.name,
+        quantity,
+        unit_price: unitPrice,
+        total_price: totalPrice,
+        customer_name: customerName,
+        customer_contact: customerContact,
+        status: '대기중'
+    }]);
+
+    if (error) return alert('접수 중 오류가 발생했습니다: ' + error.message);
+
+    if (settingsMap.discord_webhook) {
+        sendDiscordNotification(orderType, item.name, quantity, totalPrice, customerName, customerContact);
+    }
+
+    alert('✅ J&B 홀딩스에 주문/납품 예약이 접수되었습니다!');
+    document.getElementById('order-form').reset();
+    calculateOrderTotal();
+}
+
+async function sendDiscordNotification(type, itemName, qty, total, customer, contact) {
+    const color = type === '구매' ? 3447003 : 3066993;
+    const payload = {
+        username: "J&B 홀딩스 접수알리미",
+        embeds: [{
+            title: `📢 신규 [${type}] 예약이 접수되었습니다!`,
+            color: color,
+            fields: [
+                { name: "거래 구분", value: type, inline: true },
+                { name: "품목명", value: itemName, inline: true },
+                { name: "수량", value: `${qty.toLocaleString()}개`, inline: true },
+                { name: "예상 정산 금액", value: `${total.toLocaleString()}원`, inline: true },
+                { name: "신청자 성함", value: customer, inline: true },
+                { name: "연락처", value: contact, inline: true }
+            ],
+            footer: { text: "J&B 홀딩스 (줍고 베는 종합상회)" },
+            timestamp: new Date().toISOString()
+        }]
+    };
+
+    try {
+        await fetch(settingsMap.discord_webhook, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+    } catch (err) {
+        console.error('디스코드 웹훅 발송 실패:', err);
+    }
+}
+
+// =========================================================
+// 2. 관리자 모달 및 탭 제어
+// =========================================================
+function openAdminAuth() {
+    document.getElementById('admin-pw-input').value = '';
+    document.getElementById('admin-auth-modal').classList.remove('hidden');
+    document.getElementById('admin-auth-modal').classList.add('flex');
+    document.getElementById('admin-pw-input').focus();
+}
+
+function closeModal(id) {
+    document.getElementById(id).classList.add('hidden');
+    document.getElementById(id).classList.remove('flex');
+}
+
+function verifyAdmin() {
+    const inputPw = document.getElementById('admin-pw-input').value;
+    if (inputPw === settingsMap.admin_password) {
+        closeModal('admin-auth-modal');
+        document.getElementById('admin-dashboard-modal').classList.remove('hidden');
+        document.getElementById('admin-dashboard-modal').classList.add('flex');
+    } else {
+        alert('비밀번호가 일치하지 않습니다.');
+    }
+}
+
+function switchAdminTab(tabName) {
+    document.querySelectorAll('.admin-tab-content').forEach(el => el.classList.add('hidden'));
+    document.getElementById(`admin-tab-${tabName}`).classList.remove('hidden');
+
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => {
+        btn.className = 'admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl';
+    });
+    document.getElementById(`tab-btn-${tabName}`).className = 'admin-tab-btn bg-white text-slate-900 px-4 py-2.5 rounded-t-xl border-t border-x border-slate-200';
+}
+
+// =========================================================
+// 3. 관리자 CRUD (추가 · 수정 · 개별삭제 · 부분삭제 · 일괄삭제)
+// =========================================================
+function toggleAllCheckboxes(masterCheckbox, className) {
+    document.querySelectorAll(`.${className}`).forEach(cb => {
+        cb.checked = masterCheckbox.checked;
+    });
+}
+
+async function deleteSelected(tableName, checkboxClass) {
+    const checkedIds = Array.from(document.querySelectorAll(`.${checkboxClass}:checked`)).map(cb => Number(cb.value));
+    if (checkedIds.length === 0) return alert('삭제할 항목을 먼저 체크해 주세요.');
+    if (!confirm(`선택한 ${checkedIds.length}개 항목을 정말 삭제하시겠습니까?`)) return;
+
+    const { error } = await db.from(tableName).delete().in('id', checkedIds);
+    if (error) alert('부분 삭제 실패: ' + error.message);
+}
+
+async function deleteAll(tableName, label) {
+    if (!confirm(`⚠️ 경고: [${label}] 데이터를 모두 일괄 삭제하시겠습니까?\n삭제 후에는 복구할 수 없습니다.`)) return;
+
+    const { error } = await db.from(tableName).delete().neq('id', 0);
+    if (error) alert('일괄 삭제 실패: ' + error.message);
+}
+
+async function deleteSingle(tableName, id) {
+    if (!confirm('해당 항목을 삭제하시겠습니까?')) return;
+    await db.from(tableName).delete().eq('id', id);
+}
+
+// --- (A) 품목 관리 ---
+function renderAdminItems() {
+    const tbody = document.getElementById('admin-items-body');
+    tbody.innerHTML = itemsData.map(item => `
+        <tr>
+            <td class="p-3"><input type="checkbox" class="item-chk" value="${item.id}"></td>
+            <td class="p-3">
+                <select id="edit-cat-${item.id}" class="border rounded px-1.5 py-1 bg-white">
+                    <option value="원자재" ${item.category==='원자재'?'selected':''}>원자재</option>
+                    <option value="제련/주괴" ${item.category==='제련/주괴'?'selected':''}>제련/주괴</option>
+                    <option value="부품/제작" ${item.category==='부품/제작'?'selected':''}>부품/제작</option>
+                </select>
+            </td>
+            <td class="p-3"><input type="text" id="edit-name-${item.id}" value="${item.name}" class="border rounded px-2 py-1 w-32 font-bold"></td>
+            <td class="p-3"><input type="number" id="edit-buy-${item.id}" value="${item.buy_price}" class="border rounded px-2 py-1 w-24 text-right"></td>
+            <td class="p-3"><input type="number" id="edit-sell-${item.id}" value="${item.sell_price}" class="border rounded px-2 py-1 w-24 text-right"></td>
+            <td class="p-3"><input type="number" id="edit-stock-${item.id}" value="${item.stock}" class="border rounded px-2 py-1 w-20 text-right"></td>
+            <td class="p-3">
+                <select id="edit-status-${item.id}" class="border rounded px-1.5 py-1 bg-white">
+                    <option value="거래가능" ${item.status==='거래가능'?'selected':''}>거래가능</option>
+                    <option value="재고부족" ${item.status==='재고부족'?'selected':''}>재고부족</option>
+                    <option value="준비중" ${item.status==='준비중'?'selected':''}>준비중</option>
+                </select>
+            </td>
+            <td class="p-3 text-center space-x-1">
+                <button onclick="updateItem(${item.id})" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 rounded font-bold">수정</button>
+                <button onclick="deleteSingle('jb_items', ${item.id})" class="bg-rose-500 hover:bg-rose-600 text-white px-2.5 py-1 rounded font-bold">삭제</button>
+            </td>
+        </tr>
+    `).join('');
+}
+
+async function addItem(e) {
+    e.preventDefault();
+    const category = document.getElementById('new-item-cat').value;
+    const name = document.getElementById('new-item-name').value.trim();
+    const buy_price = Number(document.getElementById('new-item-buy').value) || 0;
+    const sell_price = Number(document.getElementById('new-item-sell').value) || 0;
+    const stock = Number(document.getElementById('new-item-stock').value) || 0;
+
+    await db.from('jb_items').insert([{ category, name, buy_price, sell_price, stock, status: '거래가능' }]);
+    e.target.reset();
+    document.getElementById('new-item-buy').value = 0;
+    document.getElementById('new-item-sell').value = 0;
+    document.getElementById('new-item-stock').value = 0;
+}
+
+async function updateItem(id) {
+    const category = document.getElementById(`edit-cat-${id}`).value;
+    const name = document.getElementById(`edit-name-${id}`).value.trim();
+    const buy_price = Number(document.getElementById(`edit-buy-${id}`).value) || 0;
+    const sell_price = Number(document.getElementById(`edit-sell-${id}`).value) || 0;
+    const stock = Number(document.getElementById(`edit-stock-${id}`).value) || 0;
+    const status = document.getElementById(`edit-status-${id}`).value;
+
+    await db.from('jb_items').update({ category, name, buy_price, sell_price, stock, status }).eq('id', id);
+    alert('품목 정보가 수정되었습니다.');
+}
+
+// --- (B) 담당자 관리 ---
+function renderAdminStaff() {
+    const tbody = document.getElementById('admin-staff-body');
+    tbody.innerHTML = staffData.map(st => `
+        <tr>
+            <td class="p-3"><input type="checkbox" class="staff-chk" value="${st.id}"></td>
+            <td class="p-3">
+                <button onclick="toggleStaffOnline(${st.id}, ${!st.is_online})" class="px-2.5 py-1 rounded-full font-bold text-[11px] ${st.is_online ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}">
+                    ${st.is_online ? '● 근무중' : '○ 퇴근'}
+                </button>
+            </td>
+            <td class="p-3"><input type="text" id="st-name-${st.id}" value="${st.name}" class="border rounded px-2 py-1 w-24 font-bold"></td>
+            <td class="p-3"><input type="text" id="st-role-${st.id}" value="${st.role}" class="border rounded px-2 py-1 w-28"></td>
+            <td class="p-3"><input type="text" id="st-dept-${st.id}" value="${st.department}" class="border rounded px-2 py-1 w-32"></td>
+            <td class="p-3"><input type="text" id="st-phone-${st.id}" value="${st.phone}" class="border rounded px-2 py-1 w-28"></td>
+            <td class="p-3 text-center space-x-1">
+                <button onclick="updateStaff(${st.id})" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 rounded font-bold">수정</button>
+                <button onclick="deleteSingle('jb_staff', ${st.id})" class="bg-rose-500 hover:bg-rose-600 text-white px-2.5 py-1 rounded font-bold">삭제</button>
+            </td>
+        </tr>
+    `).join('');
+}
+
+async function addStaff(e) {
+    e.preventDefault();
+    const name = document.getElementById('new-staff-name').value.trim();
+    const role = document.getElementById('new-staff-role').value.trim();
+    const department = document.getElementById('new-staff-dept').value;
+    const phone = document.getElementById('new-staff-phone').value.trim();
+
+    await db.from('jb_staff').insert([{ name, role, department, phone, is_online: true }]);
+    e.target.reset();
+}
+
+async function toggleStaffOnline(id, nextState) {
+    await db.from('jb_staff').update({ is_online: nextState }).eq('id', id);
+}
+
+async function updateStaff(id) {
+    const name = document.getElementById(`st-name-${id}`).value.trim();
+    const role = document.getElementById(`st-role-${id}`).value.trim();
+    const department = document.getElementById(`st-dept-${id}`).value.trim();
+    const phone = document.getElementById(`st-phone-${id}`).value.trim();
+
+    await db.from('jb_staff').update({ name, role, department, phone }).eq('id', id);
+    alert('담당자 정보가 수정되었습니다.');
+}
+
+// --- (C) 주문/정산 장부 관리 ---
+function renderAdminOrders() {
+    const tbody = document.getElementById('admin-orders-body');
+    let sellTotal = 0;
+    let buyTotal = 0;
+
+    tbody.innerHTML = ordersData.map(ord => {
+        if (ord.status === '완료') {
+            if (ord.order_type === '구매') sellTotal += ord.total_price;
+            else buyTotal += ord.total_price;
+        }
+
+        return `
+            <tr>
+                <td class="p-3"><input type="checkbox" class="order-chk" value="${ord.id}"></td>
+                <td class="p-3 font-bold ${ord.order_type==='구매'?'text-blue-600':'text-emerald-600'}">${ord.order_type}</td>
+                <td class="p-3 font-bold">${ord.item_name}</td>
+                <td class="p-3"><input type="number" id="ord-qty-${ord.id}" value="${ord.quantity}" class="border rounded px-2 py-1 w-16 text-right"></td>
+                <td class="p-3"><input type="number" id="ord-total-${ord.id}" value="${ord.total_price}" class="border rounded px-2 py-1 w-24 text-right font-bold"></td>
+                <td class="p-3">
+                    <div class="font-bold">${ord.customer_name}</div>
+                    <div class="text-[11px] text-slate-500">${ord.customer_contact}</div>
+                </td>
+                <td class="p-3">
+                    <select id="ord-status-${ord.id}" class="border rounded px-1.5 py-1 bg-white font-bold">
+                        <option value="대기중" ${ord.status==='대기중'?'selected':''}>대기중</option>
+                        <option value="완료" ${ord.status==='완료'?'selected':''}>완료</option>
+                        <option value="취소" ${ord.status==='취소'?'selected':''}>취소</option>
+                    </select>
+                </td>
+                <td class="p-3 text-center space-x-1">
+                    <button onclick="updateOrder(${ord.id})" class="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 rounded font-bold">수정</button>
+                    <button onclick="deleteSingle('jb_orders', ${ord.id})" class="bg-rose-500 hover:bg-rose-600 text-white px-2.5 py-1 rounded font-bold">삭제</button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    document.getElementById('stat-sell-total').textContent = `${sellTotal.toLocaleString()} 원`;
+    document.getElementById('stat-buy-total').textContent = `${buyTotal.toLocaleString()} 원`;
+    document.getElementById('stat-net-total').textContent = `${(sellTotal - buyTotal).toLocaleString()} 원`;
+}
+
+async function updateOrder(id) {
+    const quantity = Number(document.getElementById(`ord-qty-${id}`).value) || 0;
+    const total_price = Number(document.getElementById(`ord-total-${id}`).value) || 0;
+    const status = document.getElementById(`ord-status-${id}`).value;
+
+    await db.from('jb_orders').update({ quantity, total_price, status }).eq('id', id);
+    alert('주문/정산 내역이 수정되었습니다.');
+}
+
+// --- (D) 웹훅 & 보안 설정 ---
+async function saveWebhookUrl() {
+    const url = document.getElementById('setting-webhook-url').value.trim();
+    await db.from('jb_settings').upsert({ key: 'discord_webhook', value: url });
+    alert('디스코드 웹훅 URL이 저장되었습니다.');
+}
+
+async function clearWebhookUrl() {
+    if (!confirm('디스코드 웹훅 연동을 해제(삭제)하시겠습니까?')) return;
+    await db.from('jb_settings').upsert({ key: 'discord_webhook', value: '' });
+    document.getElementById('setting-webhook-url').value = '';
+    alert('웹훅 연동이 해제되었습니다.');
+}
+
+async function saveAdminPassword() {
+    const pw = document.getElementById('setting-admin-pw').value.trim();
+    if (!pw) return alert('새 비밀번호를 입력해 주세요.');
+    await db.from('jb_settings').upsert({ key: 'admin_password', value: pw });
+    document.getElementById('setting-admin-pw').value = '';
+    alert('관리자 비밀번호가 변경되었습니다.');
+}
