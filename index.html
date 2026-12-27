@@ -76,41 +76,100 @@
     <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full">
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
             
-            <!-- 좌측: 실시간 단가 및 재고 현황판 -->
-            <div class="lg:col-span-7 space-y-4">
-                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                    <div class="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                            <h2 class="text-lg font-extrabold text-slate-900">📊 실시간 원자재 단가 및 재고 현황</h2>
-                            <p class="text-xs text-slate-500">품목을 클릭하면 우측 주문서에 자동으로 선택됩니다.</p>
-                        </div>
-                        <div class="flex gap-1.5 bg-slate-100 p-1 rounded-lg text-xs font-semibold">
-                            <button onclick="filterCategory('전체')" class="cat-btn bg-white text-slate-900 shadow-sm px-3 py-1.5 rounded-md">전체</button>
-                            <button onclick="filterCategory('원자재')" class="cat-btn text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-md">원자재</button>
-                            <button onclick="filterCategory('제련/주괴')" class="cat-btn text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-md">제련/주괴</button>
-                            <button onclick="filterCategory('부품/제작')" class="cat-btn text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-md">부품/제작</button>
-                        </div>
+            <!-- 좌측: 매입/판매 분리 시세표 & 실시간 거래 현황 (7칸) -->
+            <div class="lg:col-span-7 space-y-6">
+                
+                <!-- 카테고리 필터 바 -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div class="text-xs font-bold text-slate-600">
+                        💡 각 표의 품목을 클릭하면 우측 신청서에 <span class="text-emerald-700 font-extrabold">납품</span> 또는 <span class="text-blue-700 font-extrabold">구매</span>가 자동 선택됩니다.
                     </div>
+                    <div class="flex gap-1.5 bg-slate-100 p-1 rounded-lg text-xs font-semibold">
+                        <button onclick="filterCategory('전체')" class="cat-btn bg-white text-slate-900 shadow-sm px-3 py-1.5 rounded-md">전체</button>
+                        <button onclick="filterCategory('원자재')" class="cat-btn text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-md">원자재</button>
+                        <button onclick="filterCategory('제련/주괴')" class="cat-btn text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-md">제련/주괴</button>
+                        <button onclick="filterCategory('부품/제작')" class="cat-btn text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-md">부품/제작</button>
+                    </div>
+                </div>
 
+                <!-- [표 1] 회사 매입 시세판 (고객 → 회사 납품) -->
+                <div class="bg-white rounded-2xl shadow-sm border border-emerald-200 overflow-hidden">
+                    <div class="bg-emerald-50/80 px-5 py-4 border-b border-emerald-100 flex items-center justify-between">
+                        <div>
+                            <h2 class="text-base font-extrabold text-emerald-950">📥 J&B 홀딩스 매입 시세판 (자원 납품하기)</h2>
+                            <p class="text-xs text-emerald-700">손님이 채집·수거한 자원을 우리 회사에 판매(납품)할 때 적용되는 단가입니다.</p>
+                        </div>
+                        <span class="text-[11px] font-extrabold bg-emerald-700 text-white px-2.5 py-1 rounded-full">매입가 기준</span>
+                    </div>
                     <div class="overflow-x-auto">
                         <table class="w-full text-sm text-left">
                             <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 text-xs">
                                 <tr>
-                                    <th class="py-3.5 px-4">분류</th>
-                                    <th class="py-3.5 px-4">품목명</th>
-                                    <th class="py-3.5 px-4 text-right">회사 매입가</th>
-                                    <th class="py-3.5 px-4 text-right">회사 판매가</th>
-                                    <th class="py-3.5 px-4 text-right">보유 재고</th>
-                                    <th class="py-3.5 px-4 text-center">상태</th>
+                                    <th class="py-3 px-4">분류</th>
+                                    <th class="py-3 px-4">품목명</th>
+                                    <th class="py-3 px-4 text-center">1세트 기준</th>
+                                    <th class="py-3 px-4 text-right">회사 매입단가</th>
+                                    <th class="py-3 px-4 text-center">상태</th>
                                 </tr>
                             </thead>
-                            <tbody id="public-items-body" class="divide-y divide-slate-100"></tbody>
+                            <tbody id="public-buy-items-body" class="divide-y divide-slate-100"></tbody>
                         </table>
                     </div>
                 </div>
+
+                <!-- [표 2] 회사 판매 시세판 (회사 → 고객 구매) -->
+                <div class="bg-white rounded-2xl shadow-sm border border-blue-200 overflow-hidden">
+                    <div class="bg-blue-50/80 px-5 py-4 border-b border-blue-100 flex items-center justify-between">
+                        <div>
+                            <h2 class="text-base font-extrabold text-blue-950">📤 J&B 홀딩스 판매 시세판 (물품 구매하기)</h2>
+                            <p class="text-xs text-blue-700">손님이 우리 회사에서 보유 중인 물품을 구매할 때 적용되는 단가 및 재고입니다.</p>
+                        </div>
+                        <span class="text-[11px] font-extrabold bg-blue-700 text-white px-2.5 py-1 rounded-full">판매가 · 재고</span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm text-left">
+                            <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 text-xs">
+                                <tr>
+                                    <th class="py-3 px-4">분류</th>
+                                    <th class="py-3 px-4">품목명</th>
+                                    <th class="py-3 px-4 text-right">회사 판매단가</th>
+                                    <th class="py-3 px-4 text-right">보유 재고 (세트 환산)</th>
+                                    <th class="py-3 px-4 text-center">상태</th>
+                                </tr>
+                            </thead>
+                            <tbody id="public-sell-items-body" class="divide-y divide-slate-100"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- [표 3] 실시간 접수 및 거래 현황판 (익명 보호 적용) -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                        <div>
+                            <h2 class="text-base font-extrabold text-slate-900">📋 실시간 주문 / 납품 접수 현황</h2>
+                            <p class="text-xs text-slate-500">익명 신청 시 성함과 연락처가 비공개 보호 처리됩니다.</p>
+                        </div>
+                        <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">최근 20건</span>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-xs text-left">
+                            <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                                <tr>
+                                    <th class="py-3 px-4">구분</th>
+                                    <th class="py-3 px-4">신청자</th>
+                                    <th class="py-3 px-4">품목 / 수량</th>
+                                    <th class="py-3 px-4 text-right">예상 정산액</th>
+                                    <th class="py-3 px-4 text-center">진행상태</th>
+                                </tr>
+                            </thead>
+                            <tbody id="public-orders-body" class="divide-y divide-slate-100"></tbody>
+                        </table>
+                    </div>
+                </div>
+
             </div>
 
-            <!-- 우측: 근무 담당자 & 주문 신청서 -->
+            <!-- 우측: 근무 담당자 & 주문 신청서 (5칸) -->
             <div class="lg:col-span-5 space-y-6">
                 
                 <!-- 근무 중인 공식 담당자 -->
@@ -125,16 +184,16 @@
                     <div id="public-staff-list" class="space-y-2.5 max-h-60 overflow-y-auto pr-1"></div>
                 </div>
 
-                <!-- 빠른 주문 및 납품 신청서 -->
-                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+                <!-- 빠른 주문 및 납품 신청서 (세트 빠른 추가 + 익명 신청 포함) -->
+                <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sticky top-20">
                     <h2 class="text-base font-extrabold text-slate-900 mb-1">📝 빠른 주문 / 납품 예약 신청</h2>
-                    <p class="text-xs text-slate-500 mb-4">신청 즉시 J&B 홀딩스 사내 망(디스코드)으로 접수됩니다.</p>
+                    <p class="text-xs text-slate-500 mb-4">신청 즉시 J&B 홀딩스 전용 디스코드 채널로 접수됩니다.</p>
 
                     <form id="order-form" onsubmit="submitOrder(event)" class="space-y-3.5 text-sm">
                         <div class="grid grid-cols-2 gap-2">
                             <label class="cursor-pointer">
                                 <input type="radio" name="orderType" value="구매" checked onchange="calculateOrderTotal()" class="peer sr-only">
-                                <div class="text-center py-2.5 rounded-xl border border-slate-200 font-bold text-slate-600 peer-checked:bg-slate-900 peer-checked:text-amber-400 peer-checked:border-slate-900 transition">
+                                <div class="text-center py-2.5 rounded-xl border border-slate-200 font-bold text-slate-600 peer-checked:bg-blue-700 peer-checked:text-white peer-checked:border-blue-700 transition">
                                     🛒 물품 구매 (사기)
                                 </div>
                             </label>
@@ -151,15 +210,31 @@
                             <select id="order-item-select" onchange="calculateOrderTotal()" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 bg-white focus:outline-none focus:border-slate-900"></select>
                         </div>
 
-                        <div class="grid grid-cols-2 gap-3">
-                            <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">수량 (개)</label>
-                                <input type="number" id="order-qty" min="1" value="1" oninput="calculateOrderTotal()" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:outline-none focus:border-slate-900">
+                        <!-- 수량 입력 + 세트 빠른 추가 버튼 -->
+                        <div class="space-y-2">
+                            <div class="flex items-center justify-between">
+                                <label class="text-xs font-bold text-slate-700">수량 (개)</label>
+                                <span id="order-bundle-info" class="text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">1세트 = 100개</span>
                             </div>
-                            <div>
-                                <label class="block text-xs font-bold text-slate-700 mb-1">예상 정산 금액</label>
-                                <div id="order-total-display" class="w-full rounded-xl bg-slate-100 border border-slate-200 px-3 py-2.5 font-extrabold text-slate-900 text-right">
-                                    0 원
+                            <input type="number" id="order-qty" min="1" value="1" oninput="calculateOrderTotal()" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-bold focus:outline-none focus:border-slate-900">
+                            
+                            <!-- 빠른 세트 추가 버튼 -->
+                            <div class="grid grid-cols-4 gap-1.5 text-xs font-bold">
+                                <button type="button" onclick="addBundleQty(1)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 py-1.5 rounded-lg border border-slate-200 transition">+1세트</button>
+                                <button type="button" onclick="addBundleQty(5)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 py-1.5 rounded-lg border border-slate-200 transition">+5세트</button>
+                                <button type="button" onclick="addBundleQty(10)" class="bg-slate-100 hover:bg-slate-200 text-slate-800 py-1.5 rounded-lg border border-slate-200 transition">+10세트</button>
+                                <button type="button" onclick="resetOrderQty()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 py-1.5 rounded-lg border border-rose-200 transition">초기화</button>
+                            </div>
+
+                            <!-- 세트 환산 및 예상 금액 박스 -->
+                            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
+                                <div>
+                                    <div class="text-[11px] text-slate-500">인벤토리 칸(세트) 환산</div>
+                                    <div id="order-set-calc" class="text-xs font-extrabold text-slate-800 mt-0.5">0세트 + 1개</div>
+                                </div>
+                                <div class="text-right">
+                                    <div class="text-[11px] text-slate-500">예상 정산 금액</div>
+                                    <div id="order-total-display" class="text-base font-extrabold text-slate-900 mt-0.5">0 원</div>
                                 </div>
                             </div>
                         </div>
@@ -174,6 +249,15 @@
                                 <input type="text" id="order-contact" placeholder="예: 010-1234-5678" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:outline-none focus:border-slate-900">
                             </div>
                         </div>
+
+                        <!-- 익명 신청 체크박스 -->
+                        <label class="flex items-start gap-2.5 bg-slate-50 border border-slate-200 p-3 rounded-xl cursor-pointer hover:bg-slate-100/70 transition">
+                            <input type="checkbox" id="order-anonymous" class="mt-0.5 w-4 h-4 rounded text-slate-900 focus:ring-0">
+                            <div class="text-xs">
+                                <span class="font-extrabold text-slate-800">🔒 익명으로 신청하기 (홈페이지 현황판 비공개)</span>
+                                <p class="text-[11px] text-slate-500 mt-0.5">체크 시 홈페이지 현황판에는 '익명 고객'으로 표시되며, 사내 담당자에게만 연락처가 전달됩니다.</p>
+                            </div>
+                        </label>
 
                         <button type="submit" class="w-full bg-amber-400 hover:bg-amber-500 text-slate-900 font-extrabold py-3 rounded-xl shadow transition">
                             접수 신청하기
@@ -335,7 +419,7 @@
             </div>
 
             <div class="bg-slate-100 px-4 pt-3 flex gap-1 border-b border-slate-200 overflow-x-auto text-xs font-bold">
-                <button onclick="switchAdminTab('items')" id="tab-btn-items" class="admin-tab-btn bg-white text-slate-900 px-4 py-2.5 rounded-t-xl border-t border-x border-slate-200">📦 품목/단가·재고 관리</button>
+                <button onclick="switchAdminTab('items')" id="tab-btn-items" class="admin-tab-btn bg-white text-slate-900 px-4 py-2.5 rounded-t-xl border-t border-x border-slate-200">📦 품목/단가·재고·세트 관리</button>
                 <button onclick="switchAdminTab('staff')" id="tab-btn-staff" class="admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl">👷 담당자 명단·PIN 관리</button>
                 <button onclick="switchAdminTab('orders')" id="tab-btn-orders" class="admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl">🧾 주문/정산 장부</button>
                 <button onclick="switchAdminTab('settings')" id="tab-btn-settings" class="admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl">🔗 웹훅/보안 설정</button>
@@ -343,9 +427,9 @@
 
             <div class="p-6 overflow-y-auto flex-1">
                 
-                <!-- 1. 품목/단가·재고 관리 탭 -->
+                <!-- 1. 품목/단가·재고·세트 관리 탭 -->
                 <div id="admin-tab-items" class="admin-tab-content space-y-5">
-                    <form onsubmit="addItem(event)" class="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end text-xs">
+                    <form onsubmit="addItem(event)" class="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-7 gap-2.5 items-end text-xs">
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">카테고리</label>
                             <select id="new-item-cat" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 bg-white">
@@ -366,6 +450,10 @@
                             <label class="block font-bold text-slate-700 mb-1">판매가 (원)</label>
                             <input type="number" id="new-item-sell" value="0" min="0" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
                         </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">1세트(칸) 개수</label>
+                            <input type="number" id="new-item-bundle" value="100" min="1" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+                        </div>
                         <div class="flex gap-1.5">
                             <div class="flex-1">
                                 <label class="block font-bold text-slate-700 mb-1">초기 재고</label>
@@ -376,7 +464,7 @@
                     </form>
 
                     <div class="flex flex-wrap justify-between items-center gap-2">
-                        <span class="text-xs font-bold text-slate-600">체크박스를 선택하여 부분 삭제하거나 전체 초기화할 수 있습니다.</span>
+                        <span class="text-xs font-bold text-slate-600">품목별 인벤토리 1칸(1세트) 묶음 개수와 단가·재고를 수정하고 부분/일괄 삭제할 수 있습니다.</span>
                         <div class="flex gap-2 text-xs font-bold">
                             <button onclick="deleteSelected('jb_items', 'item-chk')" class="bg-amber-100 hover:bg-amber-200 text-amber-800 px-3 py-1.5 rounded-lg">선택 부분 삭제</button>
                             <button onclick="deleteAll('jb_items', '품목 전체')" class="bg-rose-100 hover:bg-rose-200 text-rose-700 px-3 py-1.5 rounded-lg">전체 일괄 삭제</button>
@@ -392,6 +480,7 @@
                                     <th class="p-3">품목명</th>
                                     <th class="p-3">매입가(원)</th>
                                     <th class="p-3">판매가(원)</th>
+                                    <th class="p-3">1세트 개수</th>
                                     <th class="p-3">재고(개)</th>
                                     <th class="p-3">상태</th>
                                     <th class="p-3 text-center">관리</th>
