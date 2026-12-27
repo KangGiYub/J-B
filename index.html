@@ -409,3 +409,45 @@
     <script src="app.js"></script>
 </body>
 </html>
+                <!-- 4. 웹훅 & 보안 설정 탭 (매입/판매 분리 + 연동 상태 + 테스트 발송) -->
+                <div id="admin-tab-settings" class="admin-tab-content hidden space-y-6 max-w-2xl">
+                    
+                    <!-- 📥 매입(납품) 전용 웹훅 -->
+                    <div class="bg-emerald-50/60 p-5 rounded-xl border border-emerald-200 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <h4 class="font-extrabold text-sm text-emerald-950">📥 매입(납품) 전용 디스코드 웹훅</h4>
+                            <span id="badge-webhook-buy" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600">○ 미연동</span>
+                        </div>
+                        <p class="text-xs text-slate-600">손님이 우리 회사에 자원을 <strong>납품(판매)</strong>할 때 알림이 갈 디스코드 채널의 웹훅 URL입니다.</p>
+                        <input type="url" id="setting-webhook-buy" placeholder="https://discord.com..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs bg-white">
+                        <div class="flex flex-wrap gap-2">
+                            <button onclick="saveWebhook('buy')" class="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs px-4 py-2 rounded-lg">매입 웹훅 저장</button>
+                            <button onclick="testWebhook('buy')" class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs px-3.5 py-2 rounded-lg">🔔 테스트 발송</button>
+                            <button onclick="clearWebhook('buy')" class="bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-xs px-3.5 py-2 rounded-lg">연동 해제</button>
+                        </div>
+                    </div>
+
+                    <!-- 📤 판매(구매) 전용 웹훅 -->
+                    <div class="bg-blue-50/60 p-5 rounded-xl border border-blue-200 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <h4 class="font-extrabold text-sm text-blue-950">📤 판매(구매) 전용 디스코드 웹훅</h4>
+                            <span id="badge-webhook-sell" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600">○ 미연동</span>
+                        </div>
+                        <p class="text-xs text-slate-600">손님이 우리 회사 물품을 <strong>구매</strong>할 때 알림이 갈 디스코드 채널의 웹훅 URL입니다.</p>
+                        <input type="url" id="setting-webhook-sell" placeholder="https://discord.com..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs bg-white">
+                        <div class="flex flex-wrap gap-2">
+                            <button onclick="saveWebhook('sell')" class="bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs px-4 py-2 rounded-lg">판매 웹훅 저장</button>
+                            <button onclick="testWebhook('sell')" class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs px-3.5 py-2 rounded-lg">🔔 테스트 발송</button>
+                            <button onclick="clearWebhook('sell')" class="bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-xs px-3.5 py-2 rounded-lg">연동 해제</button>
+                        </div>
+                    </div>
+
+                    <!-- 🔑 관리자 접속 비밀번호 변경 -->
+                    <div class="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-3">
+                        <h4 class="font-extrabold text-sm text-slate-900">🔑 관리자 접속 비밀번호 변경</h4>
+                        <div class="flex gap-2">
+                            <input type="text" id="setting-admin-pw" placeholder="새 비밀번호 입력" class="border border-slate-300 rounded-xl px-3.5 py-2 text-xs bg-white flex-1">
+                            <button onclick="saveAdminPassword()" class="bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs px-4 py-2 rounded-lg">비밀번호 변경</button>
+                        </div>
+                    </div>
+                </div>
