@@ -1003,3 +1003,386 @@ async function updateOrder(id) {
     await fetchAllData(true);
     alert('✅ 주문/정산 내역 및 보유 재고가 반영되었습니다.');
 }
+// =========================================================
+// [v6 확장 모듈 1/3] 데이터 동기화 + 구매 리미트 + 시세판·현황판
+// =========================================================
+let staffStocksData = [];
+let internalTradesData = [];
+let cartItems = [];
+
+const _origFetchAllData = fetchAllData;
+fetchAllData = async function(forceRender = false) {
+    const [stocksRes, intRes] = await Promise.all([
+        db.from('jb_staff_stocks').select('*'),
+        db.from('jb_internal_trades').select('*').order('id', { ascending: false })
+    ]);
+    if (stocksRes.data) staffStocksData = stocksRes.data;
+    if (intRes.data) internalTradesData = intRes.data;
+    await _origFetchAllData(forceRender);
+    if (typeof renderAdminInternalTrades === 'function') renderAdminInternalTrades();
+};
+
+db.channel('jb-holdings-v6-ext')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'jb_staff_stocks' }, () => handleRealtimeEvent())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'jb_internal_trades' }, () => handleRealtimeEvent())
+    .subscribe();
+
+function getItemPurchaseLimit(itemId) {
+    const stocks = staffStocksData.filter(s => Number(s.item_id) === Number(itemId) && Number(s.quantity) > 0);
+    if (stocks.length === 0) {
+        const item = itemsData.find(i => Number(i.id) === Number(itemId));
+        return item ? Number(item.stock) || 0 : 0;
+    }
+    return Math.max(...stocks.map(s => Number(s.quantity) || 0));
+}
+
+function getStaffStockBreakdown(itemId) {
+    const stocks = staffStocksData.filter(s => Number(s.item_id) === Number(itemId) && Number(s.quantity) > 0);
+    if (stocks.length === 0) return '개별 배정 재고 없음';
+    return stocks.map(s => {
+        const st = staffData.find(x => Number(x.id) === Number(s.staff_id));
+        return `${st ? st.name : '담당자'}: ${Number(s.quantity).toLocaleString()}개`;
+    }).join(' · ');
+}
+
+renderPublicItems = function() {
+    const buyBody = document.getElementById('public-buy-items-body');
+    const sellBody = document.getElementById('public-sell-items-body');
+    const filtered = currentCategory === '전체' ? itemsData : itemsData.filter(i => i.category === currentCategory);
+    if (filtered.length === 0) {
+        buyBody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400 text-xs">등록된 품목이 없습니다.</td></tr>`;
+        sellBody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400 text-xs">등록된 품목이 없습니다.</td></tr>`;
+        return;
+    }
+    buyBody.innerHTML = filtered.map(item => {
+        const bSize = Number(item.bundle_size) || 100;
+        const badge = item.status === '준비중' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+        return `<tr onclick="selectOrderItemAndType(${item.id}, '판매')" class="hover:bg-emerald-50/50 cursor-pointer transition">
+            <td class="py-3 px-4 text-xs font-bold text-slate-500">${item.category}</td>
+            <td class="py-3 px-4 font-extrabold text-slate-900">${item.name}</td>
+            <td class="py-3 px-4 text-center text-xs text-slate-600 font-semibold">${bSize.toLocaleString()}개 / 1세트</td>
+            <td class="py-3 px-4 text-right font-extrabold text-emerald-700">${item.buy_price.toLocaleString()}원</td>
+            <td class="py-3 px-4 text-center"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${badge}">${item.status === '준비중' ? '준비중' : '판매가능'}</span></td>
+        </tr>`;
+    }).join('');
+    sellBody.innerHTML = filtered.map(item => {
+        const maxLimit = getItemPurchaseLimit(item.id);
+        const breakdown = getStaffStockBreakdown(item.id);
+        const badge = item.status === '거래가능' ? 'bg-blue-50 text-blue-700 border-blue-200' : item.status === '재고부족' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200';
+        return `<tr onclick="selectOrderItemAndType(${item.id}, '구매')" class="hover:bg-blue-50/50 cursor-pointer transition">
+            <td class="py-3 px-4 text-xs font-bold text-slate-500">${item.category}</td>
+            <td class="py-3 px-4 font-extrabold text-slate-900">${item.name}</td>
+            <td class="py-3 px-4 text-right font-extrabold text-blue-700">${item.sell_price.toLocaleString()}원</td>
+            <td class="py-3 px-4 text-right">
+                <div class="font-extrabold text-slate-900">총 ${item.stock.toLocaleString()}개 <span class="text-[11px] text-blue-700 font-bold">(최대 ${maxLimit.toLocaleString()}개)</span></div>
+                <div class="text-[11px] text-slate-500">${breakdown}</div>
+            </td>
+            <td class="py-3 px-4 text-center"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${badge}">${item.status}</span></td>
+        </tr>`;
+    }).join('');
+};
+
+renderPublicOrders = function() {
+    const tbody = document.getElementById('public-orders-body');
+    if (!tbody) return;
+    if (publicOrdersData.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400">현재 대기·진행 중인 거래가 없습니다.</td></tr>`;
+        return;
+    }
+    tbody.innerHTML = publicOrdersData.map(ord => {
+        const item = itemsData.find(i => i.name === ord.item_name);
+        const bSize = item ? (Number(item.bundle_size) || 100) : 100;
+        const badge = ord.status === '진행중' ? 'bg-blue-100 text-blue-800 border border-blue-200' : 'bg-amber-100 text-amber-800';
+        return `<tr>
+            <td class="py-3 px-4 font-bold ${ord.order_type === '구매' ? 'text-blue-700' : 'text-emerald-700'}">${ord.order_type}</td>
+            <td class="py-3 px-4 font-bold text-slate-800">${ord.display_name}</td>
+            <td class="py-3 px-4"><span class="font-bold text-slate-900">${ord.item_name}</span> <span class="text-slate-500 ml-1">(${formatBundleText(ord.quantity, bSize)})</span></td>
+            <td class="py-3 px-4 text-right font-extrabold text-slate-900">${ord.total_price.toLocaleString()}원</td>
+            <td class="py-3 px-4 text-center">
+                <span class="px-2 py-0.5 rounded-full font-bold text-[11px] ${badge}">${ord.status}</span>
+                ${ord.processed_by ? `<div class="text-[11px] font-bold text-blue-700 mt-0.5">담당: ${ord.processed_by}</div>` : ''}
+            </td>
+        </tr>`;
+    }).join('');
+};
+// =========================================================
+// [v6 확장 모듈 2/3] 구매 리미트 자동 제어 + 장바구니 담기/일괄 접수
+// =========================================================
+calculateOrderTotal = function() {
+    const item = getSelectedOrderItem();
+    const qtyInput = document.getElementById('order-qty');
+    let qty = parseInt(qtyInput.value) || 0;
+    const orderType = document.querySelector('input[name="orderType"]:checked')?.value || '구매';
+    const limitBadge = document.getElementById('order-limit-badge');
+
+    if (!item) {
+        document.getElementById('order-total-display').textContent = '0 원';
+        document.getElementById('order-set-calc').textContent = '0세트';
+        return;
+    }
+
+    const maxLimit = getItemPurchaseLimit(item.id);
+    if (limitBadge) {
+        if (orderType === '구매') {
+            limitBadge.textContent = `1회 구매 한도: ${maxLimit.toLocaleString()}개`;
+            limitBadge.className = 'text-[11px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded';
+            if (maxLimit > 0 && qty > maxLimit) {
+                qty = maxLimit;
+                qtyInput.value = maxLimit;
+            }
+        } else {
+            limitBadge.textContent = '판매 한도: 무제한';
+            limitBadge.className = 'text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded';
+        }
+    }
+
+    const bSize = Number(item.bundle_size) || 100;
+    document.getElementById('order-bundle-info').textContent = `1세트(칸) = ${bSize.toLocaleString()}개`;
+    document.getElementById('order-set-calc').textContent = formatBundleText(qty, bSize);
+
+    const unitPrice = orderType === '구매' ? item.sell_price : item.buy_price;
+    document.getElementById('order-total-display').textContent = `${(unitPrice * qty).toLocaleString()} 원`;
+};
+
+function addToCart() {
+    const item = getSelectedOrderItem();
+    if (!item) return alert('품목을 먼저 선택해 주세요.');
+
+    const orderType = document.querySelector('input[name="orderType"]:checked')?.value || '구매';
+    const qty = parseInt(document.getElementById('order-qty').value) || 0;
+    if (qty <= 0) return alert('수량을 1개 이상 입력해 주세요.');
+
+    const maxLimit = getItemPurchaseLimit(item.id);
+    if (orderType === '구매') {
+        if (maxLimit <= 0) return alert('현재 구매 가능한 보유 재고가 없습니다.');
+        if (qty > maxLimit) return alert(`단일 담당자 최대 보유량(${maxLimit.toLocaleString()}개)까지만 구매할 수 있습니다.`);
+    }
+
+    const unitPrice = orderType === '구매' ? item.sell_price : item.buy_price;
+    const bSize = Number(item.bundle_size) || 100;
+    const existing = cartItems.find(c => c.item_id === item.id && c.order_type === orderType);
+
+    if (existing) {
+        const nextQty = existing.quantity + qty;
+        if (orderType === '구매' && nextQty > maxLimit) {
+            return alert(`장바구니 합산 수량이 1회 최대 구매 한도(${maxLimit.toLocaleString()}개)를 초과합니다.`);
+        }
+        existing.quantity = nextQty;
+        existing.total_price = nextQty * unitPrice;
+    } else {
+        cartItems.push({
+            item_id: item.id, order_type: orderType, item_name: item.name,
+            quantity: qty, unit_price: unitPrice, total_price: qty * unitPrice, bundle_size: bSize
+        });
+    }
+    renderCart();
+}
+
+function removeFromCart(idx) {
+    cartItems.splice(idx, 1);
+    renderCart();
+}
+
+function clearCart() {
+    cartItems = [];
+    renderCart();
+}
+
+function renderCart() {
+    const listEl = document.getElementById('cart-items-list');
+    const countEl = document.getElementById('cart-count');
+    const grandEl = document.getElementById('cart-grand-total');
+    if (!listEl) return;
+
+    countEl.textContent = cartItems.length;
+    if (cartItems.length === 0) {
+        listEl.innerHTML = `<div class="text-center text-slate-400 py-3">장바구니가 비어 있습니다. 위에서 품목을 담아주세요.</div>`;
+        grandEl.textContent = '0 원';
+        return;
+    }
+
+    let grandTotal = 0;
+    listEl.innerHTML = cartItems.map((c, idx) => {
+        grandTotal += c.total_price;
+        return `<div class="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-200">
+            <div>
+                <span class="font-extrabold ${c.order_type === '구매' ? 'text-blue-700' : 'text-emerald-700'}">[${c.order_type}]</span>
+                <span class="font-bold text-slate-900 ml-1">${c.item_name}</span>
+                <div class="text-[11px] text-slate-500">${formatBundleText(c.quantity, c.bundle_size)} · ${c.total_price.toLocaleString()}원</div>
+            </div>
+            <button type="button" onclick="removeFromCart(${idx})" class="text-rose-600 hover:bg-rose-50 px-2 py-1 rounded font-bold">삭제</button>
+        </div>`;
+    }).join('');
+    grandEl.textContent = `${grandTotal.toLocaleString()} 원`;
+}
+
+async function submitCartOrder(e) {
+    e.preventDefault();
+    if (cartItems.length === 0) return alert('먼저 [+ 장바구니에 품목 담기] 버튼으로 품목을 담아주세요.');
+
+    const customerName = document.getElementById('order-customer').value.trim();
+    const customerContact = document.getElementById('order-contact').value.trim();
+    const isAnonymous = document.getElementById('order-anonymous').checked;
+
+    const { error } = await db.rpc('jb_submit_cart_with_webhook', {
+        p_items: cartItems, p_customer_name: customerName,
+        p_customer_contact: customerContact, p_is_anonymous: isAnonymous
+    });
+
+    if (error) return alert('일괄 접수 중 오류가 발생했습니다: ' + error.message);
+
+    alert(`✅ 총 ${cartItems.length}건의 장바구니 신청이 접수되었습니다!${isAnonymous ? '\n(홈페이지 현황판에는 익명으로 보호 표시됩니다.)' : ''}`);
+    cartItems = [];
+    renderCart();
+    document.getElementById('order-form').reset();
+    calculateOrderTotal();
+    await fetchAllData(true);
+}
+// =========================================================
+// [v6 확장 모듈 3/3] 직원 개인 재고 + 거래 승낙/인계 + 사내 매입 정산
+// =========================================================
+renderStaffWorkDashboard = function() {
+    if (!loggedInStaff) return;
+    document.getElementById('staff-work-title').textContent = `${loggedInStaff.name} (${loggedInStaff.role}) 업무 터미널`;
+    document.getElementById('staff-work-subtitle').textContent = `소속: ${loggedInStaff.department} · 담당 품목 권한: ${loggedInStaff.assigned_item || '전체'}`;
+
+    const statusEl = document.getElementById('staff-current-status-text');
+    statusEl.textContent = loggedInStaff.is_online ? '● 현재 근무중 (홈페이지에 출근 표시됨)' : '○ 현재 퇴근 상태';
+    statusEl.className = `text-lg font-extrabold mt-0.5 ${loggedInStaff.is_online ? 'text-emerald-600' : 'text-slate-500'}`;
+
+    const itemsBody = document.getElementById('staff-items-body');
+    const assigned = loggedInStaff.assigned_item || '전체';
+    const myItems = assigned === '전체' ? itemsData : itemsData.filter(i => i.name === assigned);
+
+    itemsBody.innerHTML = myItems.map(item => {
+        const bSize = Number(item.bundle_size) || 100;
+        const myRow = staffStocksData.find(s => Number(s.staff_id) === Number(loggedInStaff.id) && Number(s.item_id) === Number(item.id));
+        const myQty = myRow ? Number(myRow.quantity) : 0;
+        return `<tr>
+            <td class="p-3 font-bold text-slate-500">${item.category}</td>
+            <td class="p-3"><div class="font-extrabold text-slate-900">${item.name}</div><div class="text-[11px] text-slate-500">내 보유: ${formatBundleText(myQty, bSize)} (전체: ${item.stock.toLocaleString()}개)</div></td>
+            <td class="p-3 text-right text-slate-600">판매가 ${item.buy_price.toLocaleString()}원 / 구매가 ${item.sell_price.toLocaleString()}원</td>
+            <td class="p-3 text-right"><input type="number" id="staff-stock-input-${item.id}" value="${myQty}" min="0" class="border border-slate-300 rounded-lg px-2.5 py-1 w-24 text-right font-extrabold text-slate-900"></td>
+            <td class="p-3 text-center"><button onclick="staffUpdateItemStock(${item.id})" class="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1 rounded-lg">내 재고 저장</button></td>
+        </tr>`;
+    }).join('');
+
+    const otherStaffOpts = staffData.filter(s => Number(s.id) !== Number(loggedInStaff.id)).map(s => `<option value="${s.id}">${s.name} (${s.role})</option>`).join('');
+    const ordersBody = document.getElementById('staff-orders-body');
+
+    ordersBody.innerHTML = ordersData.length === 0
+        ? `<tr><td colspan="6" class="p-4 text-center text-slate-400">접수된 주문 내역이 없습니다.</td></tr>`
+        : ordersData.map(ord => {
+            const item = itemsData.find(i => i.name === ord.item_name);
+            const bSize = item ? (Number(item.bundle_size) || 100) : 100;
+            const badge = ord.status === '완료' ? 'bg-emerald-100 text-emerald-800' : ord.status === '진행중' ? 'bg-blue-100 text-blue-800' : ord.status === '취소' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800';
+            return `<tr>
+                <td class="p-3 font-bold ${ord.order_type === '구매' ? 'text-blue-700' : 'text-emerald-700'}">${ord.order_type}</td>
+                <td class="p-3"><div class="font-bold text-slate-900">${ord.item_name}</div><div class="text-[11px] text-slate-500">${formatBundleText(ord.quantity, bSize)}</div></td>
+                <td class="p-3 text-right font-extrabold">${ord.total_price.toLocaleString()}원</td>
+                <td class="p-3"><div class="font-bold">${ord.customer_name} ${ord.is_anonymous ? '<span class="text-[10px] bg-slate-200 text-slate-700 px-1 rounded">익명</span>' : ''}</div><div class="text-[11px] text-slate-500">${ord.customer_contact}</div></td>
+                <td class="p-3 text-center"><span class="px-2 py-0.5 rounded-full font-bold text-[11px] ${badge}">${ord.status}</span>${ord.processed_by ? `<div class="text-[10px] text-blue-700 font-bold mt-0.5">담당: ${ord.processed_by}</div>` : ''}</td>
+                <td class="p-3 text-center space-y-1">
+                    <div class="flex justify-center gap-1 flex-wrap">
+                        ${ord.status === '대기중' ? `<button onclick="staffManageOrder(${ord.id}, 'accept')" class="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded font-bold">거래 승낙</button>` : ''}
+                        ${ord.status !== '완료' && ord.status !== '취소' ? `<button onclick="staffManageOrder(${ord.id}, 'complete')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-1 rounded font-bold">완료 처리</button><button onclick="staffManageOrder(${ord.id}, 'cancel')" class="bg-slate-400 hover:bg-slate-500 text-white px-2 py-1 rounded font-bold">취소</button>` : ''}
+                    </div>
+                    ${(ord.status === '대기중' || ord.status === '진행중') && otherStaffOpts ? `<div class="flex justify-center items-center gap-1 pt-1"><select id="transfer-target-${ord.id}" class="border rounded px-1.5 py-0.5 text-[11px] bg-white">${otherStaffOpts}</select><button onclick="staffTransferOrder(${ord.id})" class="bg-amber-500 hover:bg-amber-600 text-slate-900 px-2 py-0.5 rounded font-bold text-[11px]">인계</button></div>` : ''}
+                </td>
+            </tr>`;
+        }).join('');
+
+    const partnerSel = document.getElementById('int-trade-partner');
+    const itemSel = document.getElementById('int-trade-item');
+    if (partnerSel) partnerSel.innerHTML = otherStaffOpts || `<option value="">다른 직원 없음</option>`;
+    if (itemSel) {
+        const prev = itemSel.value;
+        itemSel.innerHTML = itemsData.map(i => `<option value="${i.id}">${i.name} (내부단가 ${Number(i.internal_price || 0).toLocaleString()}원)</option>`).join('');
+        if (prev) itemSel.value = prev;
+        fillInternalDefaultPrice();
+    }
+};
+
+staffUpdateItemStock = async function(itemId) {
+    if (!loggedInStaff) return;
+    const newQty = Number(document.getElementById(`staff-stock-input-${itemId}`).value) || 0;
+    const { error } = await db.rpc('jb_staff_update_personal_stock', { p_staff_id: loggedInStaff.id, p_pin: loggedInStaff.pin, p_item_id: itemId, p_new_qty: newQty });
+    if (error) return alert('❌ ' + error.message);
+    if (document.activeElement) document.activeElement.blur();
+    pendingRealtimeSync = false;
+    await fetchAllData(true);
+    alert('✅ 내 개인 보유 재고 및 전체 합계가 반영되었습니다.');
+};
+
+async function staffManageOrder(orderId, action) {
+    if (!loggedInStaff) return;
+    const msg = action === 'accept' ? '이 거래를 승낙하고 담당자로 배정하시겠습니까?' : action === 'complete' ? '거래를 완료 처리하시겠습니까? (담당자 개인 재고가 자동 증감됩니다)' : '해당 주문을 취소하시겠습니까?';
+    if (!confirm(msg)) return;
+    const { error } = await db.rpc('jb_staff_manage_order', { p_staff_id: loggedInStaff.id, p_pin: loggedInStaff.pin, p_order_id: orderId, p_action: action });
+    if (error) return alert('❌ ' + error.message);
+    if (document.activeElement) document.activeElement.blur();
+    pendingRealtimeSync = false;
+    await fetchAllData(true);
+}
+
+async function staffTransferOrder(orderId) {
+    if (!loggedInStaff) return;
+    const targetId = Number(document.getElementById(`transfer-target-${orderId}`)?.value);
+    if (!targetId || !confirm('선택한 직원에게 이 거래를 인계하시겠습니까?')) return;
+    const { error } = await db.rpc('jb_staff_manage_order', { p_staff_id: loggedInStaff.id, p_pin: loggedInStaff.pin, p_order_id: orderId, p_action: 'transfer', p_target_staff_id: targetId });
+    if (error) return alert('❌ ' + error.message);
+    if (document.activeElement) document.activeElement.blur();
+    pendingRealtimeSync = false;
+    await fetchAllData(true);
+    alert('✅ 담당자 인계가 완료되었습니다.');
+}
+
+function fillInternalDefaultPrice() {
+    const item = itemsData.find(i => String(i.id) === String(document.getElementById('int-trade-item')?.value));
+    const priceInput = document.getElementById('int-trade-price');
+    if (item && priceInput) priceInput.value = Number(item.internal_price) || 0;
+}
+
+async function submitInternalTrade(e) {
+    e.preventDefault();
+    if (!loggedInStaff) return;
+    const direction = document.getElementById('int-trade-dir').value;
+    const partnerId = Number(document.getElementById('int-trade-partner').value);
+    const itemId = Number(document.getElementById('int-trade-item').value);
+    const quantity = Number(document.getElementById('int-trade-qty').value) || 0;
+    const unitPrice = Number(document.getElementById('int-trade-price').value) || 0;
+    if (!partnerId || quantity <= 0) return alert('상대 직원과 수량을 확인해 주세요.');
+
+    const { error } = await db.rpc('jb_staff_internal_trade', { p_staff_id: loggedInStaff.id, p_pin: loggedInStaff.pin, p_direction: direction, p_partner_staff_id: partnerId, p_item_id: itemId, p_quantity: quantity, p_unit_price: unitPrice });
+    if (error) return alert('❌ ' + error.message);
+    if (document.activeElement) document.activeElement.blur();
+    pendingRealtimeSync = false;
+    await fetchAllData(true);
+    alert('✅ 사내 물품 인계 및 정산 기록이 완료되었습니다.');
+}
+
+function renderAdminInternalTrades() {
+    const tbody = document.getElementById('admin-internal-body');
+    if (!tbody) return;
+    if (internalTradesData.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-4 text-center text-slate-400">기록된 사내 인계·매입 내역이 없습니다.</td></tr>';
+        return;
+    }
+    tbody.innerHTML = internalTradesData.map(tr => {
+        const q = Number(tr.quantity).toLocaleString();
+        const u = Number(tr.unit_price).toLocaleString();
+        const t = Number(tr.total_price).toLocaleString();
+        return `<tr class="hover:bg-slate-50">
+            <td class="p-3"><input type="checkbox" class="int-chk" value="${tr.id}"></td>
+            <td class="p-3 font-bold text-slate-800">${tr.from_staff_name}</td>
+            <td class="p-3 font-bold text-blue-700">${tr.to_staff_name}</td>
+            <td class="p-3 font-bold">${tr.item_name}</td>
+            <td class="p-3 text-right font-bold">${q}개</td>
+            <td class="p-3 text-right">${u}원</td>
+            <td class="p-3 text-right font-extrabold text-amber-800">${t}원</td>
+            <td class="p-3 text-center">
+                <a href="javascript:void(0)" onclick="deleteSingle('jb_internal_trades', ${tr.id})" class="inline-block bg-rose-600 text-white px-2.5 py-1 rounded font-bold">삭제</a>
+            </td>
+        </tr>`;
+    }).join('');
+}
