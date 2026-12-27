@@ -1386,3 +1386,13 @@ function renderAdminInternalTrades() {
         </tr>`;
     }).join('');
 }
+// =========================================================
+// [v6.1 패치] 직원 업무 터미널에서 취소·완료 건 자동 숨김 (대기·진행중만 표시)
+// =========================================================
+const _origRenderStaffWorkDashboard = renderStaffWorkDashboard;
+renderStaffWorkDashboard = function() {
+    const allOrdersBackup = ordersData;
+    ordersData = ordersData.filter(ord => ord.status === '대기중' || ord.status === '진행중');
+    _origRenderStaffWorkDashboard();
+    ordersData = allOrdersBackup;
+};
