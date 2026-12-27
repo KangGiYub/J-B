@@ -2,7 +2,7 @@
 // [필수 설정] 본인의 ANON KEY(게시 가능 키)만 입력하세요.
 // =========================================================
 const SUPABASE_URL = 'https://ouakocydhdnzejgggcbh.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_1YLrlWOiF0k7vQ2UeZnMhA_Jyq6jIn7';
+const SUPABASE_ANON_KEY = '여기에_복사한_sb_publishable_키_붙여넣기';
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -11,11 +11,13 @@ let itemsData = [];
 let staffData = [];
 let ordersData = [];
 let currentAdminPw = '';
+let loggedInStaff = null; // { id, name, role, department, phone, is_online, assigned_item, pin }
 let webhookUrls = { buy: '', sell: '' };
 let currentCategory = '전체';
 
 // 초기 실행 및 실시간 구독
 document.addEventListener('DOMContentLoaded', async () => {
+    restoreStaffSession();
     await fetchAllData();
     subscribeRealtime();
 });
@@ -28,7 +30,18 @@ async function fetchAllData() {
     ]);
 
     if (itemsRes.data) itemsData = itemsRes.data;
-    if (staffRes.data) staffData = staffRes.data;
+    if (staffRes.data) {
+        staffData = staffRes.data;
+        if (loggedInStaff) {
+            const updatedMe = staffData.find(s => Number(s.id) === Number(loggedInStaff.id));
+            if (updatedMe) {
+                loggedInStaff.is_online = updatedMe.is_online;
+                loggedInStaff.assigned_item = updatedMe.assigned_item;
+                loggedInStaff.name = updatedMe.name;
+                loggedInStaff.role = updatedMe.role;
+            }
+        }
+    }
     if (ordersRes.data) ordersData = ordersRes.data;
 
     renderAll();
@@ -47,8 +60,10 @@ function renderAll() {
     renderPublicStaff();
     renderOrderItemSelect();
     renderAdminItems();
+    renderAdminStaffItemOptions();
     renderAdminStaff();
     renderAdminOrders();
+    renderStaffWorkDashboard();
 }
 
 // =========================================================
@@ -191,7 +206,214 @@ async function submitOrder(e) {
 }
 
 // =========================================================
-// 2. 관리자 인증 및 웹훅 설정 (보안 RPC 연동)
+// 2. 직원(담당자) 개인 PIN 로그인 & 업무 터미널
+// =========================================================
+function restoreStaffSession() {
+    const saved = localStorage.getItem('jb_staff_session');
+    if (saved) {
+        try {
+            loggedInStaff = JSON.parse(saved);
+            updateHeaderStaffButton();
+        } catch (e) {
+            localStorage.removeItem('jb_staff_session');
+        }
+    }
+}
+
+function updateHeaderStaffButton() {
+    const btn = document.getElementById('header-staff-btn');
+    if (!btn) return;
+    if (loggedInStaff) {
+        btn.textContent = `👷 ${loggedInStaff.name}님 업무창`;
+        btn.className = 'text-xs bg-amber-400 hover:bg-amber-500 text-slate-900 font-extrabold px-3 py-2 rounded-lg shadow transition';
+    } else {
+        btn.textContent = '👷 직원 근무/업무';
+        btn.className = 'text-xs bg-emerald-700 hover:bg-emerald-600 text-white font-bold px-3 py-2 rounded-lg border border-emerald-600 transition';
+    }
+}
+
+function openStaffAuth() {
+    if (loggedInStaff) {
+        renderStaffWorkDashboard();
+        document.getElementById('staff-work-modal').classList.remove('hidden');
+        document.getElementById('staff-work-modal').classList.add('flex');
+        return;
+    }
+
+    const select = document.getElementById('staff-login-select');
+    if (staffData.length === 0) {
+        alert('현재 등록된 직원이 없습니다. 관리자에게 직원 등록을 요청해 주세요.');
+        return;
+    }
+
+    select.innerHTML = staffData.map(st => `<option value="${st.id}">${st.name} (${st.role} · ${st.department})</option>`).join('');
+    document.getElementById('staff-login-pin').value = '';
+    document.getElementById('staff-auth-modal').classList.remove('hidden');
+    document.getElementById('staff-auth-modal').classList.add('flex');
+    document.getElementById('staff-login-pin').focus();
+}
+
+async function verifyStaffLogin() {
+    const staffId = Number(document.getElementById('staff-login-select').value);
+    const pin = document.getElementById('staff-login-pin').value.trim();
+    if (!pin) return alert('개인 PIN 번호를 입력해 주세요.');
+
+    const { data, error } = await db.rpc('jb_staff_login', {
+        p_staff_id: staffId,
+        p_pin: pin
+    });
+
+    if (error) {
+        alert('❌ ' + error.message);
+        return;
+    }
+
+    if (data && data.length > 0) {
+        loggedInStaff = { ...data[0], pin };
+        localStorage.setItem('jb_staff_session', JSON.stringify(loggedInStaff));
+        updateHeaderStaffButton();
+        renderStaffWorkDashboard();
+        closeModal('staff-auth-modal');
+        document.getElementById('staff-work-modal').classList.remove('hidden');
+        document.getElementById('staff-work-modal').classList.add('flex');
+    }
+}
+
+function logoutStaff() {
+    loggedInStaff = null;
+    localStorage.removeItem('jb_staff_session');
+    updateHeaderStaffButton();
+    closeModal('staff-work-modal');
+    alert('로그아웃 되었습니다.');
+}
+
+async function toggleMyWorkStatus(nextOnline) {
+    if (!loggedInStaff) return;
+
+    const { error } = await db.rpc('jb_staff_toggle_status', {
+        p_staff_id: loggedInStaff.id,
+        p_pin: loggedInStaff.pin,
+        p_is_online: nextOnline
+    });
+
+    if (error) return alert('상태 변경 실패: ' + error.message);
+
+    loggedInStaff.is_online = nextOnline;
+    localStorage.setItem('jb_staff_session', JSON.stringify(loggedInStaff));
+    await fetchAllData();
+    alert(nextOnline ? '● 출근 처리되었습니다! (영업중)' : '○ 퇴근 처리되었습니다.');
+}
+
+function renderStaffWorkDashboard() {
+    if (!loggedInStaff) return;
+
+    document.getElementById('staff-work-title').textContent = `${loggedInStaff.name} (${loggedInStaff.role}) 업무 터미널`;
+    document.getElementById('staff-work-subtitle').textContent = `소속: ${loggedInStaff.department} · 담당 품목 권한: ${loggedInStaff.assigned_item || '전체'}`;
+
+    const statusEl = document.getElementById('staff-current-status-text');
+    if (loggedInStaff.is_online) {
+        statusEl.textContent = '● 현재 근무중 (홈페이지에 출근 표시됨)';
+        statusEl.className = 'text-lg font-extrabold mt-0.5 text-emerald-600';
+    } else {
+        statusEl.textContent = '○ 현재 퇴근 상태';
+        statusEl.className = 'text-lg font-extrabold mt-0.5 text-slate-500';
+    }
+
+    // 1) 본인 담당 품목 재고 목록
+    const itemsBody = document.getElementById('staff-items-body');
+    const assigned = loggedInStaff.assigned_item || '전체';
+    const myItems = assigned === '전체'
+        ? itemsData
+        : itemsData.filter(i => i.name === assigned);
+
+    if (myItems.length === 0) {
+        itemsBody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400">배정된 담당 품목이 없습니다.</td></tr>`;
+    } else {
+        itemsBody.innerHTML = myItems.map(item => `
+            <tr>
+                <td class="p-3 font-bold text-slate-500">${item.category}</td>
+                <td class="p-3 font-extrabold text-slate-900">${item.name}</td>
+                <td class="p-3 text-right text-slate-600">매입 ${item.buy_price.toLocaleString()}원 / 판매 ${item.sell_price.toLocaleString()}원</td>
+                <td class="p-3 text-right">
+                    <input type="number" id="staff-stock-input-${item.id}" value="${item.stock}" min="0" class="border border-slate-300 rounded-lg px-2.5 py-1 w-24 text-right font-extrabold text-slate-900">
+                </td>
+                <td class="p-3 text-center">
+                    <button onclick="staffUpdateItemStock(${item.id})" class="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1 rounded-lg">재고 저장</button>
+                </td>
+            </tr>
+        `).join('');
+    }
+
+    // 2) 주문 처리 목록
+    const ordersBody = document.getElementById('staff-orders-body');
+    if (ordersData.length === 0) {
+        ordersBody.innerHTML = `<tr><td colspan="6" class="p-4 text-center text-slate-400">접수된 주문 내역이 없습니다.</td></tr>`;
+    } else {
+        ordersBody.innerHTML = ordersData.map(ord => {
+            const statusBadge = ord.status === '완료'
+                ? 'bg-emerald-100 text-emerald-800'
+                : ord.status === '취소'
+                ? 'bg-rose-100 text-rose-700'
+                : 'bg-amber-100 text-amber-800';
+            return `
+                <tr>
+                    <td class="p-3 font-bold ${ord.order_type === '구매' ? 'text-blue-700' : 'text-emerald-700'}">${ord.order_type}</td>
+                    <td class="p-3 font-bold text-slate-900">${ord.item_name} <span class="text-slate-500">(${ord.quantity.toLocaleString()}개)</span></td>
+                    <td class="p-3 text-right font-extrabold">${ord.total_price.toLocaleString()}원</td>
+                    <td class="p-3">
+                        <div class="font-bold">${ord.customer_name}</div>
+                        <div class="text-[11px] text-slate-500">${ord.customer_contact}</div>
+                    </td>
+                    <td class="p-3 text-center">
+                        <span class="px-2 py-0.5 rounded-full font-bold text-[11px] ${statusBadge}">${ord.status}</span>
+                        ${ord.processed_by ? `<div class="text-[10px] text-slate-500 mt-0.5">담당: ${ord.processed_by}</div>` : ''}
+                    </td>
+                    <td class="p-3 text-center space-x-1 whitespace-nowrap">
+                        <button onclick="staffProcessOrder(${ord.id}, '완료')" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded font-bold">완료 처리</button>
+                        <button onclick="staffProcessOrder(${ord.id}, '취소')" class="bg-slate-400 hover:bg-slate-500 text-white px-2 py-1 rounded font-bold">취소</button>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+}
+
+async function staffUpdateItemStock(itemId) {
+    if (!loggedInStaff) return;
+    const newStock = Number(document.getElementById(`staff-stock-input-${itemId}`).value) || 0;
+
+    const { error } = await db.rpc('jb_staff_update_stock', {
+        p_staff_id: loggedInStaff.id,
+        p_pin: loggedInStaff.pin,
+        p_item_id: itemId,
+        p_new_stock: newStock
+    });
+
+    if (error) return alert('❌ ' + error.message);
+
+    await fetchAllData();
+    alert('✅ 재고 수량이 반영되었습니다.');
+}
+
+async function staffProcessOrder(orderId, nextStatus) {
+    if (!loggedInStaff) return;
+    if (!confirm(`해당 주문을 [${nextStatus}] 상태로 처리하시겠습니까?`)) return;
+
+    const { error } = await db.rpc('jb_staff_process_order', {
+        p_staff_id: loggedInStaff.id,
+        p_pin: loggedInStaff.pin,
+        p_order_id: orderId,
+        p_status: nextStatus
+    });
+
+    if (error) return alert('❌ ' + error.message);
+
+    await fetchAllData();
+    alert(`✅ [${nextStatus}] 처리가 완료되었습니다. (처리자: ${loggedInStaff.name})`);
+}
+
+// =========================================================
+// 3. 관리자 인증 및 웹훅 설정 (보안 RPC 연동)
 // =========================================================
 function openAdminAuth() {
     document.getElementById('admin-pw-input').value = '';
@@ -304,7 +526,7 @@ async function testWebhook(type) {
         username: "J&B 홀딩스 접수알리미",
         embeds: [{
             title: isBuy ? "📥 [테스트] 매입(납품) 채널 웹훅 연동 성공!" : "📤 [테스트] 판매(구매) 채널 웹훅 연동 성공!",
-            description: isBuy 
+            description: isBuy
                 ? "앞으로 손님이 자원을 납품(판매) 신청하면 이 채널로 알림이 도착합니다."
                 : "앞으로 손님이 물품을 구매 신청하면 이 채널로 알림이 도착합니다.",
             color: isBuy ? 3066993 : 3447003,
@@ -354,7 +576,7 @@ function switchAdminTab(tabName) {
 }
 
 // =========================================================
-// 3. 관리자 CRUD (추가 · 수정 · 개별삭제 · 부분삭제 · 일괄삭제)
+// 4. 관리자 CRUD (추가 · 수정 · 개별삭제 · 부분삭제 · 일괄삭제)
 // =========================================================
 function toggleAllCheckboxes(masterCheckbox, className) {
     document.querySelectorAll(`.${className}`).forEach(cb => {
@@ -442,21 +664,40 @@ async function updateItem(id) {
     alert('품목 정보가 수정되었습니다.');
 }
 
-// --- (B) 담당자 관리 ---
+// --- (B) 담당자 명단·PIN 관리 ---
+function renderAdminStaffItemOptions() {
+    const select = document.getElementById('new-staff-item');
+    if (!select) return;
+    const prev = select.value;
+    select.innerHTML = `<option value="전체">전체 품목</option>` + itemsData.map(i => `<option value="${i.name}">${i.name}</option>`).join('');
+    if (prev) select.value = prev;
+}
+
 function renderAdminStaff() {
     const tbody = document.getElementById('admin-staff-body');
+    const itemOptionsHtml = (selectedVal) => {
+        const opts = ['전체', ...itemsData.map(i => i.name)];
+        return opts.map(opt => `<option value="${opt}" ${selectedVal === opt ? 'selected' : ''}>${opt}</option>`).join('');
+    };
+
     tbody.innerHTML = staffData.map(st => `
         <tr class="hover:bg-slate-50">
             <td class="p-3"><input type="checkbox" class="staff-chk" value="${st.id}"></td>
             <td class="p-3">
-                <button onclick="toggleStaffOnline(${st.id}, ${!st.is_online})" class="px-2.5 py-1 rounded-full font-bold ${st.is_online ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}">
+                <button onclick="toggleStaffOnline(${st.id}, ${!st.is_online})" class="px-2.5 py-1 rounded-full font-bold whitespace-nowrap ${st.is_online ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}">
                     ${st.is_online ? '● 근무중' : '○ 퇴근'}
                 </button>
             </td>
-            <td class="p-3"><input type="text" id="st-name-${st.id}" value="${st.name}" class="border rounded px-2 py-1 w-24 font-bold"></td>
-            <td class="p-3"><input type="text" id="st-role-${st.id}" value="${st.role}" class="border rounded px-2 py-1 w-28"></td>
-            <td class="p-3"><input type="text" id="st-dept-${st.id}" value="${st.department}" class="border rounded px-2 py-1 w-32"></td>
-            <td class="p-3"><input type="text" id="st-phone-${st.id}" value="${st.phone}" class="border rounded px-2 py-1 w-28"></td>
+            <td class="p-3"><input type="text" id="st-name-${st.id}" value="${st.name}" class="border rounded px-2 py-1 w-20 font-bold"></td>
+            <td class="p-3"><input type="text" id="st-role-${st.id}" value="${st.role}" class="border rounded px-2 py-1 w-24"></td>
+            <td class="p-3"><input type="text" id="st-dept-${st.id}" value="${st.department}" class="border rounded px-2 py-1 w-28"></td>
+            <td class="p-3"><input type="text" id="st-phone-${st.id}" value="${st.phone}" class="border rounded px-2 py-1 w-24"></td>
+            <td class="p-3">
+                <select id="st-item-${st.id}" class="border rounded px-1.5 py-1 bg-white">
+                    ${itemOptionsHtml(st.assigned_item || '전체')}
+                </select>
+            </td>
+            <td class="p-3"><input type="text" id="st-pin-${st.id}" value="${st.pin_code || '1111'}" class="border rounded px-2 py-1 w-16 text-center font-mono"></td>
             <td class="p-3 text-center space-x-1 whitespace-nowrap">
                 <button onclick="updateStaff(${st.id})" class="bg-blue-600 text-white px-2.5 py-1 rounded font-bold">수정</button>
                 <button onclick="deleteSingle('jb_staff', ${st.id})" class="bg-rose-600 text-white px-2.5 py-1 rounded font-bold">삭제</button>
@@ -471,9 +712,12 @@ async function addStaff(e) {
     const role = document.getElementById('new-staff-role').value.trim();
     const department = document.getElementById('new-staff-dept').value;
     const phone = document.getElementById('new-staff-phone').value.trim();
+    const assigned_item = document.getElementById('new-staff-item').value;
+    const pin_code = document.getElementById('new-staff-pin').value.trim() || '1111';
 
-    await db.from('jb_staff').insert([{ name, role, department, phone, is_online: true }]);
+    await db.from('jb_staff').insert([{ name, role, department, phone, assigned_item, pin_code, is_online: true }]);
     e.target.reset();
+    document.getElementById('new-staff-pin').value = '1111';
 }
 
 async function toggleStaffOnline(id, nextState) {
@@ -485,9 +729,11 @@ async function updateStaff(id) {
     const role = document.getElementById(`st-role-${id}`).value.trim();
     const department = document.getElementById(`st-dept-${id}`).value.trim();
     const phone = document.getElementById(`st-phone-${id}`).value.trim();
+    const assigned_item = document.getElementById(`st-item-${id}`).value;
+    const pin_code = document.getElementById(`st-pin-${id}`).value.trim() || '1111';
 
-    await db.from('jb_staff').update({ name, role, department, phone }).eq('id', id);
-    alert('담당자 정보가 수정되었습니다.');
+    await db.from('jb_staff').update({ name, role, department, phone, assigned_item, pin_code }).eq('id', id);
+    alert('담당자 정보 및 PIN 권한이 수정되었습니다.');
 }
 
 // --- (C) 주문/정산 장부 관리 ---
@@ -519,6 +765,7 @@ function renderAdminOrders() {
                         <option value="완료" ${ord.status === '완료' ? 'selected' : ''}>완료</option>
                         <option value="취소" ${ord.status === '취소' ? 'selected' : ''}>취소</option>
                     </select>
+                    ${ord.processed_by ? `<div class="text-[10px] text-emerald-700 font-bold mt-0.5">처리: ${ord.processed_by}</div>` : ''}
                 </td>
                 <td class="p-3 text-center space-x-1 whitespace-nowrap">
                     <button onclick="updateOrder(${ord.id})" class="bg-blue-600 text-white px-2.5 py-1 rounded font-bold">수정</button>

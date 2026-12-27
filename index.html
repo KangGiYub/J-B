@@ -23,10 +23,13 @@
                     <p class="text-[11px] text-slate-400">JUP & BEO HOLDINGS CO., LTD.</p>
                 </div>
             </div>
-            <div class="flex items-center gap-3">
-                <span class="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+            <div class="flex items-center gap-2 sm:gap-3">
+                <span class="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                     <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> 실시간 시세 연동중
                 </span>
+                <button onclick="openStaffAuth()" id="header-staff-btn" class="text-xs bg-emerald-700 hover:bg-emerald-600 text-white font-bold px-3 py-2 rounded-lg border border-emerald-600 transition">
+                    👷 직원 근무/업무
+                </button>
                 <button onclick="openAdminAuth()" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-2 rounded-lg border border-slate-700 transition">
                     ⚙️ 임직원 관리
                 </button>
@@ -164,7 +167,7 @@
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label class="block text-xs font-bold text-slate-700 mb-1">성함 (인게임 닉네임)</label>
-                                <input type="text" id="order-customer" placeholder="예: 홍길동" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:outline-none focus:border-slate-900">
+                                <input type="text" id="order-customer" placeholder="예: 김봉누" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:outline-none focus:border-slate-900">
                             </div>
                             <div>
                                 <label class="block text-xs font-bold text-slate-700 mb-1">연락처 (전화번호/디코)</label>
@@ -177,7 +180,6 @@
                         </button>
                     </form>
                 </div>
-
             </div>
         </div>
     </main>
@@ -190,46 +192,160 @@
         </div>
     </footer>
 
-    <!-- 관리자 로그인 모달 -->
-    <div id="admin-auth-modal" class="fixed inset-0 bg-black/60 hidden items-center justify-center z-50 p-4">
+    <!-- ========================================================= -->
+    <!-- [모달 1] 직원(담당자) 개인 PIN 로그인 모달 -->
+    <!-- ========================================================= -->
+    <div id="staff-auth-modal" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
         <div class="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
-            <h3 class="text-lg font-extrabold text-slate-900">🔒 임직원 전용 관리 시스템</h3>
-            <p class="text-xs text-slate-500">관리자 비밀번호를 입력해 주세요. (기본값: 0614)</p>
-            <input type="password" id="admin-pw-input" onkeydown="if(event.key==='Enter') verifyAdmin()" placeholder="비밀번호 입력" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-slate-900">
-            <div class="flex gap-2 justify-end">
-                <button onclick="closeModal('admin-auth-modal')" class="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg">취소</button>
-                <button onclick="verifyAdmin()" class="px-4 py-2 text-xs font-bold bg-slate-900 text-white rounded-lg hover:bg-slate-800">접속하기</button>
+            <div class="flex items-center justify-between">
+                <h3 class="text-lg font-extrabold text-slate-900">👷 직원 근무 및 업무 로그인</h3>
+                <button onclick="closeModal('staff-auth-modal')" class="text-slate-400 hover:text-slate-700 text-xl font-bold">&times;</button>
+            </div>
+            <p class="text-xs text-slate-500">본인 이름을 선택하고 개인 로그인 PIN 번호를 입력하세요. (초기 기본값: 1111)</p>
+            
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">담당자 선택</label>
+                    <select id="staff-login-select" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">개인 PIN 번호</label>
+                    <input type="password" id="staff-login-pin" onkeydown="if(event.key==='Enter') verifyStaffLogin()" placeholder="PIN 입력 (예: 1111)" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm">
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-1">
+                <button onclick="closeModal('staff-auth-modal')" class="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 rounded-lg">취소</button>
+                <button onclick="verifyStaffLogin()" class="px-4 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg">출근부 열기</button>
             </div>
         </div>
     </div>
 
-    <!-- 관리자 대시보드 모달 -->
-    <div id="admin-dashboard-modal" class="fixed inset-0 bg-black/70 hidden items-center justify-center z-50 p-2 sm:p-4">
+    <!-- ========================================================= -->
+    <!-- [모달 2] 직원 전용 업무 대시보드 모달 -->
+    <!-- ========================================================= -->
+    <div id="staff-work-modal" class="fixed inset-0 bg-black/70 z-50 hidden items-center justify-center p-2 sm:p-4">
+        <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="bg-emerald-900 text-white px-6 py-4 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <span class="bg-amber-400 text-slate-900 text-xs font-extrabold px-2 py-0.5 rounded">STAFF</span>
+                    <div>
+                        <h3 class="font-extrabold text-base" id="staff-work-title">직원 업무 터미널</h3>
+                        <p class="text-[11px] text-emerald-200" id="staff-work-subtitle">담당 품목: 전체</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="logoutStaff()" class="text-xs bg-emerald-800 hover:bg-emerald-700 text-emerald-100 px-3 py-1.5 rounded-lg border border-emerald-700">로그아웃</button>
+                    <button onclick="closeModal('staff-work-modal')" class="text-emerald-200 hover:text-white text-xl font-bold ml-1">&times;</button>
+                </div>
+            </div>
+
+            <div class="p-6 overflow-y-auto space-y-6 flex-1">
+                <!-- 1. 출·퇴근 상태 전환 카드 -->
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <div class="text-xs font-bold text-slate-500">현재 나의 근무 상태</div>
+                        <div class="text-lg font-extrabold mt-0.5" id="staff-current-status-text">● 근무중</div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="toggleMyWorkStatus(true)" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm transition">
+                            ● 출근하기 (영업중)
+                        </button>
+                        <button onclick="toggleMyWorkStatus(false)" class="bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm transition">
+                            ○ 퇴근하기
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 2. 본인 담당 재고 수량 관리 -->
+                <div class="space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <h4 class="font-extrabold text-sm text-slate-900">📦 담당 품목 보유 재고 수정</h4>
+                        <span class="text-[11px] text-slate-500">배정된 담당 품목만 재고 수량을 변경할 수 있습니다.</span>
+                    </div>
+                    <div class="border border-slate-200 rounded-xl overflow-x-auto">
+                        <table class="w-full text-xs text-left">
+                            <thead class="bg-slate-100 text-slate-700 font-bold border-b">
+                                <tr>
+                                    <th class="p-3">분류</th>
+                                    <th class="p-3">품목명</th>
+                                    <th class="p-3 text-right">매입가 / 판매가</th>
+                                    <th class="p-3 text-right">현재 재고(개)</th>
+                                    <th class="p-3 text-center">재고 반영</th>
+                                </tr>
+                            </thead>
+                            <tbody id="staff-items-body" class="divide-y divide-slate-100"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 3. 접수된 주문/납품 처리 -->
+                <div class="space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <h4 class="font-extrabold text-sm text-slate-900">🧾 고객 주문 / 납품 접수 처리</h4>
+                        <span class="text-[11px] text-slate-500">거래 완료 시 본인의 이름이 처리 담당자로 자동 기록됩니다.</span>
+                    </div>
+                    <div class="border border-slate-200 rounded-xl overflow-x-auto">
+                        <table class="w-full text-xs text-left">
+                            <thead class="bg-slate-100 text-slate-700 font-bold border-b">
+                                <tr>
+                                    <th class="p-3">구분</th>
+                                    <th class="p-3">품목 / 수량</th>
+                                    <th class="p-3 text-right">정산금액</th>
+                                    <th class="p-3">고객 / 연락처</th>
+                                    <th class="p-3 text-center">상태 / 처리자</th>
+                                    <th class="p-3 text-center">업무 처리</th>
+                                </tr>
+                            </thead>
+                            <tbody id="staff-orders-body" class="divide-y divide-slate-100"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- [모달 3] 관리자 비밀번호 인증 모달 -->
+    <!-- ========================================================= -->
+    <div id="admin-auth-modal" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+            <h3 class="text-lg font-extrabold text-slate-900">🔒 임직원 전용 관리 시스템</h3>
+            <p class="text-xs text-slate-500">관리자 비밀번호를 입력해 주세요. (기본값: 0614)</p>
+            <input type="password" id="admin-pw-input" onkeydown="if(event.key==='Enter') verifyAdmin()" placeholder="비밀번호 입력" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm">
+            <div class="flex justify-end gap-2">
+                <button onclick="closeModal('admin-auth-modal')" class="px-4 py-2 text-xs font-bold text-slate-600 bg-slate-100 rounded-lg">취소</button>
+                <button onclick="verifyAdmin()" class="px-4 py-2 text-xs font-bold text-white bg-slate-900 rounded-lg">접속하기</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- [모달 4] 관리자 통합 관리 대시보드 모달 -->
+    <!-- ========================================================= -->
+    <div id="admin-dashboard-modal" class="fixed inset-0 bg-black/70 z-50 hidden items-center justify-center p-2 sm:p-4">
         <div class="bg-white rounded-2xl max-w-6xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
             
-            <!-- 상단 헤더 -->
             <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
                 <div class="flex items-center gap-2">
-                    <span class="bg-amber-400 text-slate-900 font-extrabold text-xs px-2 py-0.5 rounded">ADMIN</span>
+                    <span class="bg-amber-400 text-slate-900 text-xs font-extrabold px-2 py-0.5 rounded">ADMIN</span>
                     <h3 class="font-extrabold text-base sm:text-lg">J&B 홀딩스 통합 관리 시스템</h3>
                 </div>
                 <button onclick="closeModal('admin-dashboard-modal')" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
             </div>
 
-            <!-- 탭 메뉴 -->
-            <div class="bg-slate-100 px-6 pt-3 border-b border-slate-200 flex gap-2 overflow-x-auto text-xs sm:text-sm font-bold">
+            <div class="bg-slate-100 px-4 pt-3 flex gap-1 border-b border-slate-200 overflow-x-auto text-xs font-bold">
                 <button onclick="switchAdminTab('items')" id="tab-btn-items" class="admin-tab-btn bg-white text-slate-900 px-4 py-2.5 rounded-t-xl border-t border-x border-slate-200">📦 품목/단가·재고 관리</button>
-                <button onclick="switchAdminTab('staff')" id="tab-btn-staff" class="admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl">👷 담당자 명단 관리</button>
+                <button onclick="switchAdminTab('staff')" id="tab-btn-staff" class="admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl">👷 담당자 명단·PIN 관리</button>
                 <button onclick="switchAdminTab('orders')" id="tab-btn-orders" class="admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl">🧾 주문/정산 장부</button>
                 <button onclick="switchAdminTab('settings')" id="tab-btn-settings" class="admin-tab-btn text-slate-600 hover:text-slate-900 px-4 py-2.5 rounded-t-xl">🔗 웹훅/보안 설정</button>
             </div>
 
-            <!-- 탭 본문 영역 -->
-            <div class="p-6 overflow-y-auto flex-1 space-y-6">
+            <div class="p-6 overflow-y-auto flex-1">
                 
-                <!-- 1. 품목 관리 탭 -->
-                <div id="admin-tab-items" class="admin-tab-content space-y-4">
-                    <form onsubmit="addItem(event)" class="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-end text-xs">
+                <!-- 1. 품목/단가·재고 관리 탭 -->
+                <div id="admin-tab-items" class="admin-tab-content space-y-5">
+                    <form onsubmit="addItem(event)" class="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end text-xs">
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">카테고리</label>
                             <select id="new-item-cat" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 bg-white">
@@ -238,9 +354,9 @@
                                 <option value="부품/제작">부품/제작</option>
                             </select>
                         </div>
-                        <div>
+                        <div class="sm:col-span-2">
                             <label class="block font-bold text-slate-700 mb-1">품목명</label>
-                            <input type="text" id="new-item-name" placeholder="예: 구리 주괴" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+                            <input type="text" id="new-item-name" placeholder="예: 철 주괴" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
                         </div>
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">매입가 (원)</label>
@@ -250,24 +366,26 @@
                             <label class="block font-bold text-slate-700 mb-1">판매가 (원)</label>
                             <input type="number" id="new-item-sell" value="0" min="0" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
                         </div>
-                        <div>
-                            <label class="block font-bold text-slate-700 mb-1">초기 재고</label>
-                            <input type="number" id="new-item-stock" value="0" min="0" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+                        <div class="flex gap-1.5">
+                            <div class="flex-1">
+                                <label class="block font-bold text-slate-700 mb-1">초기 재고</label>
+                                <input type="number" id="new-item-stock" value="0" min="0" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+                            </div>
+                            <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold px-3 py-2 rounded-lg h-[34px] self-end whitespace-nowrap">+ 추가</button>
                         </div>
-                        <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 px-3 rounded-lg">+ 품목 추가</button>
                     </form>
 
-                    <div class="flex flex-wrap items-center justify-between gap-2 bg-rose-50/70 border border-rose-200 px-4 py-2.5 rounded-xl text-xs">
-                        <span class="font-bold text-slate-700">체크박스를 선택하여 부분 삭제하거나 전체 초기화할 수 있습니다.</span>
-                        <div class="flex gap-2">
-                            <button onclick="deleteSelected('jb_items', 'item-chk')" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg">선택 부분 삭제</button>
-                            <button onclick="deleteAll('jb_items', '등록된 모든 품목')" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg">전체 일괄 삭제</button>
+                    <div class="flex flex-wrap justify-between items-center gap-2">
+                        <span class="text-xs font-bold text-slate-600">체크박스를 선택하여 부분 삭제하거나 전체 초기화할 수 있습니다.</span>
+                        <div class="flex gap-2 text-xs font-bold">
+                            <button onclick="deleteSelected('jb_items', 'item-chk')" class="bg-amber-100 hover:bg-amber-200 text-amber-800 px-3 py-1.5 rounded-lg">선택 부분 삭제</button>
+                            <button onclick="deleteAll('jb_items', '품목 전체')" class="bg-rose-100 hover:bg-rose-200 text-rose-700 px-3 py-1.5 rounded-lg">전체 일괄 삭제</button>
                         </div>
                     </div>
 
-                    <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                    <div class="border border-slate-200 rounded-xl overflow-x-auto">
                         <table class="w-full text-xs text-left">
-                            <thead class="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                            <thead class="bg-slate-100 text-slate-700 font-bold border-b">
                                 <tr>
                                     <th class="p-3 w-8"><input type="checkbox" onclick="toggleAllCheckboxes(this, 'item-chk')"></th>
                                     <th class="p-3">카테고리</th>
@@ -279,21 +397,21 @@
                                     <th class="p-3 text-center">관리</th>
                                 </tr>
                             </thead>
-                            <tbody id="admin-items-body" class="divide-y divide-slate-200"></tbody>
+                            <tbody id="admin-items-body" class="divide-y divide-slate-100"></tbody>
                         </table>
                     </div>
                 </div>
 
-                <!-- 2. 담당자 관리 탭 -->
-                <div id="admin-tab-staff" class="admin-tab-content hidden space-y-4">
-                    <form onsubmit="addStaff(event)" class="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end text-xs">
+                <!-- 2. 담당자 명단·PIN 관리 탭 -->
+                <div id="admin-tab-staff" class="admin-tab-content hidden space-y-5">
+                    <form onsubmit="addStaff(event)" class="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end text-xs">
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">이름 (닉네임)</label>
-                            <input type="text" id="new-staff-name" placeholder="예: 김대표" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+                            <input type="text" id="new-staff-name" placeholder="예: 박줍줍" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
                         </div>
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">RP 직함</label>
-                            <input type="text" id="new-staff-role" placeholder="예: 총괄 줍줍이사" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+                            <input type="text" id="new-staff-role" placeholder="예: 수석 미화팀장" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
                         </div>
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">소속 본부</label>
@@ -308,20 +426,32 @@
                             <label class="block font-bold text-slate-700 mb-1">인게임 연락처</label>
                             <input type="text" id="new-staff-phone" placeholder="예: 010-0000-0000" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
                         </div>
-                        <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 px-3 rounded-lg">+ 담당자 추가</button>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">담당 품목 권한</label>
+                            <select id="new-staff-item" class="w-full border border-slate-300 rounded-lg px-2.5 py-2 bg-white">
+                                <option value="전체">전체 품목</option>
+                            </select>
+                        </div>
+                        <div class="flex gap-1.5">
+                            <div class="flex-1">
+                                <label class="block font-bold text-slate-700 mb-1">로그인 PIN</label>
+                                <input type="text" id="new-staff-pin" value="1111" required class="w-full border border-slate-300 rounded-lg px-2.5 py-2">
+                            </div>
+                            <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-amber-400 font-bold px-3 py-2 rounded-lg h-[34px] self-end whitespace-nowrap">+ 추가</button>
+                        </div>
                     </form>
 
-                    <div class="flex flex-wrap items-center justify-between gap-2 bg-rose-50/70 border border-rose-200 px-4 py-2.5 rounded-xl text-xs">
-                        <span class="font-bold text-slate-700">담당자 정보 수정 및 부분/일괄 삭제</span>
-                        <div class="flex gap-2">
-                            <button onclick="deleteSelected('jb_staff', 'staff-chk')" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg">선택 부분 삭제</button>
-                            <button onclick="deleteAll('jb_staff', '모든 담당자 명단')" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg">전체 일괄 삭제</button>
+                    <div class="flex flex-wrap justify-between items-center gap-2">
+                        <span class="text-xs font-bold text-slate-600">직원별 로그인 PIN 및 담당 품목 권한을 설정할 수 있습니다.</span>
+                        <div class="flex gap-2 text-xs font-bold">
+                            <button onclick="deleteSelected('jb_staff', 'staff-chk')" class="bg-amber-100 hover:bg-amber-200 text-amber-800 px-3 py-1.5 rounded-lg">선택 부분 삭제</button>
+                            <button onclick="deleteAll('jb_staff', '담당자 명단 전체')" class="bg-rose-100 hover:bg-rose-200 text-rose-700 px-3 py-1.5 rounded-lg">전체 일괄 삭제</button>
                         </div>
                     </div>
 
-                    <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                    <div class="border border-slate-200 rounded-xl overflow-x-auto">
                         <table class="w-full text-xs text-left">
-                            <thead class="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                            <thead class="bg-slate-100 text-slate-700 font-bold border-b">
                                 <tr>
                                     <th class="p-3 w-8"><input type="checkbox" onclick="toggleAllCheckboxes(this, 'staff-chk')"></th>
                                     <th class="p-3">근무상태</th>
@@ -329,42 +459,44 @@
                                     <th class="p-3">직함</th>
                                     <th class="p-3">소속 본부</th>
                                     <th class="p-3">연락처</th>
+                                    <th class="p-3">담당 품목</th>
+                                    <th class="p-3">로그인 PIN</th>
                                     <th class="p-3 text-center">관리</th>
                                 </tr>
                             </thead>
-                            <tbody id="admin-staff-body" class="divide-y divide-slate-200"></tbody>
+                            <tbody id="admin-staff-body" class="divide-y divide-slate-100"></tbody>
                         </table>
                     </div>
                 </div>
 
                 <!-- 3. 주문/정산 장부 탭 -->
-                <div id="admin-tab-orders" class="admin-tab-content hidden space-y-4">
+                <div id="admin-tab-orders" class="admin-tab-content hidden space-y-5">
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                        <div class="bg-emerald-50 border border-emerald-200 p-4 rounded-xl">
-                            <div class="text-emerald-700 font-bold">완료된 판매 매출 (수입)</div>
-                            <div id="stat-sell-total" class="text-xl font-extrabold text-emerald-900 mt-1">0 원</div>
+                        <div class="bg-blue-50 border border-blue-200 p-3.5 rounded-xl">
+                            <div class="text-blue-700 font-bold">완료된 판매 매출 (수입)</div>
+                            <div id="stat-sell-total" class="text-lg font-extrabold text-blue-900 mt-1">0 원</div>
                         </div>
-                        <div class="bg-amber-50 border border-amber-200 p-4 rounded-xl">
-                            <div class="text-amber-700 font-bold">완료된 매입 지출 (비용)</div>
-                            <div id="stat-buy-total" class="text-xl font-extrabold text-amber-900 mt-1">0 원</div>
+                        <div class="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl">
+                            <div class="text-emerald-700 font-bold">완료된 매입 지출 (비용)</div>
+                            <div id="stat-buy-total" class="text-lg font-extrabold text-emerald-900 mt-1">0 원</div>
                         </div>
-                        <div class="bg-slate-900 text-white p-4 rounded-xl">
-                            <div class="text-slate-400 font-bold">순수익 정산 합계</div>
-                            <div id="stat-net-total" class="text-xl font-extrabold text-amber-400 mt-1">0 원</div>
-                        </div>
-                    </div>
-
-                    <div class="flex flex-wrap items-center justify-between gap-2 bg-rose-50/70 border border-rose-200 px-4 py-2.5 rounded-xl text-xs">
-                        <span class="font-bold text-slate-700">거래 상태 수정, 수량/금액 수정 및 내역 부분·일괄 삭제</span>
-                        <div class="flex gap-2">
-                            <button onclick="deleteSelected('jb_orders', 'order-chk')" class="bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-1.5 rounded-lg">선택 부분 삭제</button>
-                            <button onclick="deleteAll('jb_orders', '전체 주문/정산 장부')" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-3 py-1.5 rounded-lg">장부 일괄 비우기</button>
+                        <div class="bg-slate-900 text-white p-3.5 rounded-xl">
+                            <div class="text-amber-400 font-bold">순수익 정산 합계</div>
+                            <div id="stat-net-total" class="text-lg font-extrabold mt-1">0 원</div>
                         </div>
                     </div>
 
-                    <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                    <div class="flex flex-wrap justify-between items-center gap-2">
+                        <span class="text-xs font-bold text-slate-600">거래 상태 수정, 수량/금액 수정 및 내역 부분·일괄 삭제</span>
+                        <div class="flex gap-2 text-xs font-bold">
+                            <button onclick="deleteSelected('jb_orders', 'order-chk')" class="bg-amber-100 hover:bg-amber-200 text-amber-800 px-3 py-1.5 rounded-lg">선택 부분 삭제</button>
+                            <button onclick="deleteAll('jb_orders', '주문/정산 장부 전체')" class="bg-rose-100 hover:bg-rose-200 text-rose-700 px-3 py-1.5 rounded-lg">장부 일괄 비우기</button>
+                        </div>
+                    </div>
+
+                    <div class="border border-slate-200 rounded-xl overflow-x-auto">
                         <table class="w-full text-xs text-left">
-                            <thead class="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                            <thead class="bg-slate-100 text-slate-700 font-bold border-b">
                                 <tr>
                                     <th class="p-3 w-8"><input type="checkbox" onclick="toggleAllCheckboxes(this, 'order-chk')"></th>
                                     <th class="p-3">구분</th>
@@ -372,11 +504,11 @@
                                     <th class="p-3">수량</th>
                                     <th class="p-3">총금액(원)</th>
                                     <th class="p-3">고객/연락처</th>
-                                    <th class="p-3">처리상태</th>
+                                    <th class="p-3">처리상태 / 담당자</th>
                                     <th class="p-3 text-center">관리</th>
                                 </tr>
                             </thead>
-                            <tbody id="admin-orders-body" class="divide-y divide-slate-200"></tbody>
+                            <tbody id="admin-orders-body" class="divide-y divide-slate-100"></tbody>
                         </table>
                     </div>
                 </div>
@@ -384,14 +516,14 @@
                 <!-- 4. 웹훅 & 보안 설정 탭 (매입/판매 분리 + 연동 상태 + 테스트 발송) -->
                 <div id="admin-tab-settings" class="admin-tab-content hidden space-y-6 max-w-2xl">
                     
-                    <!-- 📥 매입(납품) 전용 웹훅 -->
+                    <!-- 매입(납품) 전용 웹훅 -->
                     <div class="bg-emerald-50/60 p-5 rounded-xl border border-emerald-200 space-y-3">
                         <div class="flex items-center justify-between">
                             <h4 class="font-extrabold text-sm text-emerald-950">📥 매입(납품) 전용 디스코드 웹훅</h4>
                             <span id="badge-webhook-buy" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600">○ 미연동</span>
                         </div>
                         <p class="text-xs text-slate-600">손님이 우리 회사에 자원을 <strong>납품(판매)</strong>할 때 알림이 갈 디스코드 채널의 웹훅 URL입니다.</p>
-                        <input type="url" id="setting-webhook-buy" placeholder="https://discord.com..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs bg-white">
+                        <input type="url" id="setting-webhook-buy" placeholder="https://discord.com/api/webhooks/..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs bg-white">
                         <div class="flex flex-wrap gap-2">
                             <button onclick="saveWebhook('buy')" class="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs px-4 py-2 rounded-lg">매입 웹훅 저장</button>
                             <button onclick="testWebhook('buy')" class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs px-3.5 py-2 rounded-lg">🔔 테스트 발송</button>
@@ -399,14 +531,14 @@
                         </div>
                     </div>
 
-                    <!-- 📤 판매(구매) 전용 웹훅 -->
+                    <!-- 판매(구매) 전용 웹훅 -->
                     <div class="bg-blue-50/60 p-5 rounded-xl border border-blue-200 space-y-3">
                         <div class="flex items-center justify-between">
                             <h4 class="font-extrabold text-sm text-blue-950">📤 판매(구매) 전용 디스코드 웹훅</h4>
                             <span id="badge-webhook-sell" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600">○ 미연동</span>
                         </div>
                         <p class="text-xs text-slate-600">손님이 우리 회사 물품을 <strong>구매</strong>할 때 알림이 갈 디스코드 채널의 웹훅 URL입니다.</p>
-                        <input type="url" id="setting-webhook-sell" placeholder="https://discord.com..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs bg-white">
+                        <input type="url" id="setting-webhook-sell" placeholder="https://discord.com/api/webhooks/..." class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs bg-white">
                         <div class="flex flex-wrap gap-2">
                             <button onclick="saveWebhook('sell')" class="bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs px-4 py-2 rounded-lg">판매 웹훅 저장</button>
                             <button onclick="testWebhook('sell')" class="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold text-xs px-3.5 py-2 rounded-lg">🔔 테스트 발송</button>
@@ -414,7 +546,7 @@
                         </div>
                     </div>
 
-                    <!-- 🔑 관리자 접속 비밀번호 변경 -->
+                    <!-- 관리자 접속 비밀번호 변경 -->
                     <div class="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-3">
                         <h4 class="font-extrabold text-sm text-slate-900">🔑 관리자 접속 비밀번호 변경</h4>
                         <div class="flex gap-2">
@@ -423,7 +555,6 @@
                         </div>
                     </div>
                 </div>
-
 
             </div>
         </div>
