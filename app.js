@@ -1396,3 +1396,373 @@ renderStaffWorkDashboard = function() {
     _origRenderStaffWorkDashboard();
     ordersData = allOrdersBackup;
 };
+// =========================================================
+// [통합 패치 Part 1/2] 6단계 직급 체계 · 권한 레벨 · 내부단가 컬럼 복구
+// =========================================================
+window._gcHrPatch = (function () {
+  const MAX_COMPANY_STAFF = 20;
+
+  const NEW_ROLE_OPTIONS = [
+    '수습사원',
+    '베베사원',
+    '줍줍사원',
+    '부서팀장',
+    '부대표',
+    '대표이사'
+  ];
+
+  const NEW_RANK_RATES = {
+    '수습사원': 2,
+    '베베사원': 3,
+    '줍줍사원': 3,
+    '부서팀장': 5,
+    '부대표': 8,
+    '대표이사': 10
+  };
+
+  function makeNode(tag, props, children) {
+    const el = document.createElement(tag);
+    if (props) {
+      Object.keys(props).forEach(k => {
+        if (k === 'className') el.className = props[k];
+        else if (k === 'textContent') el.textContent = props[k];
+        else if (k === 'style') el.style.cssText = props[k];
+        else if (k.startsWith('on') && typeof props[k] === 'function') {
+          el.addEventListener(k.slice(2).toLowerCase(), props[k]);
+        } else if (props[k] !== null && props[k] !== undefined) {
+          el.setAttribute(k, String(props[k]));
+        }
+      });
+    }
+    if (children) {
+      (Array.isArray(children) ? children : [children]).forEach(ch => {
+        if (ch !== null && ch !== undefined) {
+          el.appendChild(typeof ch === 'string' ? document.createTextNode(ch) : ch);
+        }
+      });
+    }
+    return el;
+  }
+
+  function getActorHrLevel() {
+    if (state.adminCodeToken) return 4;
+    const role = state.currentStaff?.role || '';
+    if (role.includes('대표이사')) return 3;
+    if (role.includes('부대표')) return 2;
+    if (role.includes('부서팀장') || role.includes('지배인') || role.includes('매니저')) return 1;
+    return 0;
+  }
+
+  window.getStaffIncentiveRate = function (role, fallbackRate) {
+    if (!role) return fallbackRate;
+    if (NEW_RANK_RATES[role] !== undefined) return NEW_RANK_RATES[role];
+    if (role.includes('대표이사')) return 10;
+    if (role.includes('부대표')) return 8;
+    if (role.includes('부서팀장') || role.includes('지배인') || role.includes('매니저')) return 5;
+    if (role.includes('줍줍사원') || role.includes('베베사원')) return 3;
+    if (role.includes('수습사원')) return 2;
+    return fallbackRate;
+  };
+
+  window.getHrAuthToken = function () {
+    if (state.adminCodeToken) return state.adminCodeToken;
+    if (getActorHrLevel() >= 1) return state.staffCodeToken || '';
+    return '';
+  };
+
+  window.canManageTopHr = function () {
+    return getActorHrLevel() >= 3;
+  };
+
+  window.canEditCompanyDepositRate = function () {
+    return getActorHrLevel() >= 1;
+  };
+
+  function fixAdminInternalPriceColumn() {
+    const tableEl = document.getElementById('adminItemTableBody')?.closest('table');
+    const theadRow = tableEl?.querySelector('thead tr');
+    const tbody = document.getElementById('adminItemTableBody');
+    if (!theadRow || !tbody) return;
+
+    const sellThIdx = Array.from(theadRow.children).findIndex(th => th.textContent.includes('판매가'));
+    const insertIdx = sellThIdx >= 0 ? sellThIdx + 1 : 7;
+
+    if (!theadRow.querySelector('.internal-price-th')) {
+      const th = makeNode('th', { className: 'internal-price-th' }, [
+        '직원 내부단가(원)',
+        makeNode('div', { style: 'font-size:10px; font-weight:400; color:#a1a1aa;', textContent: '0원=매입가 적용' })
+      ]);
+      const refTh = theadRow.children[insertIdx] || theadRow.lastElementChild;
+      theadRow.insertBefore(th, refTh);
+    }
+
+    Array.from(tbody.querySelectorAll('tr')).forEach(tr => {
+      if (tr.querySelector('.internal-price-td')) return;
+      const tds = tr.querySelectorAll('td');
+      if (tds.length < 8) return;
+
+      const nameCell = Array.from(tds).find(td => td.querySelector('strong') && !td.querySelector('input') && !td.querySelector('.badge-direct, .badge-shop'));
+      const itemName = (nameCell?.querySelector('strong')?.textContent || '').trim();
+      const item = (state.items || []).find(i => String(i.name || '').trim() === itemName);
+      if (!item) return;
+
+      const id = Number(item.id);
+      const curInternal = Number(item.internal_price) || 0;
+
+      const inputEl = makeNode('input', {
+        type: 'number',
+        className: 'inline-input',
+        min: '0',
+        value: String(curInternal),
+        style: 'border-color:' + (curInternal > 0 ? '#c8a252' : '#3f3f46') + ';',
+        onchange: function () { editItemField(id, 'internal_price', this.value); }
+      });
+
+      const hintEl = makeNode('div', {
+        style: 'font-size:10.5px; color:' + (curInternal > 0 ? '#fbbf24' : '#71717a') + '; margin-top:2px;',
+        textContent: curInternal > 0 ? '전용단가 적용중' : '매입가(' + Number(item.buy_price).toLocaleString() + '원)'
+      });
+
+      const td = makeNode('td', { className: 'internal-price-td' }, [inputEl, hintEl]);
+      const refTd = tds[insertIdx] || tr.lastElementChild;
+      tr.insertBefore(td, refTd);
+    });
+  }
+
+  return {
+    MAX_COMPANY_STAFF,
+    NEW_ROLE_OPTIONS,
+    makeNode,
+    getActorHrLevel,
+    fixAdminInternalPriceColumn
+  };
+})();
+// =========================================================
+// [통합 패치 Part 2-A] 인사 발령 · 20명 정원 · 상단 탭 전환
+// =========================================================
+(function () {
+  const H = window._gcHrPatch;
+  if (!H) return;
+  const { MAX_COMPANY_STAFF, NEW_ROLE_OPTIONS, makeNode, getActorHrLevel } = H;
+
+  H.buildManagerRoleNode = function (manager) {
+    const currentRole = manager.role || '';
+    const level = getActorHrLevel();
+    const targetIsCeo = currentRole.includes('대표이사');
+
+    if (level < 2 || (level < 3 && targetIsCeo)) {
+      return makeNode('span', { className: 'badge badge-direct', textContent: currentRole });
+    }
+
+    const allowedOptions = level >= 3
+      ? NEW_ROLE_OPTIONS
+      : NEW_ROLE_OPTIONS.filter(r => r !== '대표이사');
+
+    const optionsList = allowedOptions.includes(currentRole)
+      ? allowedOptions
+      : [currentRole, ...allowedOptions];
+
+    const selectEl = makeNode('select', {
+      className: 'inline-input',
+      style: 'min-width: 125px; font-weight: 700;',
+      'data-prev-role': currentRole,
+      onchange: function () { handleManagerRoleDropdownChange(Number(manager.id), this); }
+    });
+
+    optionsList.filter(r => r && r.trim() !== '').forEach(r => {
+      const opt = makeNode('option', { value: r, textContent: r });
+      if (r === currentRole) opt.selected = true;
+      selectEl.appendChild(opt);
+    });
+
+    selectEl.appendChild(makeNode('option', { value: '__CUSTOM__', textContent: '✏️ 직접 입력...' }));
+    return selectEl;
+  };
+
+  window.handleManagerRoleDropdownChange = async function (managerId, selectEl) {
+    const prevRole = selectEl.getAttribute('data-prev-role') || '';
+    let nextRole = selectEl.value;
+    const level = getActorHrLevel();
+    const authToken = getHrAuthToken();
+
+    if (!authToken || level < 2) {
+      alert('직책 변경은 대표이사 또는 부대표만 가능합니다.');
+      selectEl.value = prevRole;
+      return;
+    }
+    if (nextRole === '__CUSTOM__') {
+      const input = prompt('변경할 새 직책을 직접 입력해 주세요:', prevRole);
+      if (!input || !input.trim() || input.trim() === prevRole) { selectEl.value = prevRole; return; }
+      nextRole = input.trim();
+    }
+    if (level < 3 && (prevRole.includes('대표이사') || nextRole.includes('대표이사'))) {
+      alert('대표이사 직급의 변경 또는 승진은 대표이사만 가능합니다.');
+      selectEl.value = prevRole;
+      return;
+    }
+    if (nextRole === prevRole || !confirm('직책을 [' + prevRole + ']에서 [' + nextRole + '](으)로 변경하시겠습니까?')) {
+      selectEl.value = prevRole;
+      return;
+    }
+
+    const { error } = await db.rpc('admin_update_manager_role', {
+      p_admin_code: authToken,
+      p_manager_id: Number(managerId),
+      p_new_role: nextRole
+    });
+    if (error) { alert('직책 변경 실패: ' + error.message); selectEl.value = prevRole; return; }
+
+    await fetchSurfaceData();
+    showReceipt('인사 발령 완료', '직책이 ' + escapeHTML(prevRole) + '에서 ' + escapeHTML(nextRole) + '(으)로 변경되었습니다.');
+  };
+
+  window.addManager = async function () {
+    const level = getActorHrLevel();
+    if (level < 2) { alert('신규 사원 임명은 대표이사 또는 부대표만 가능합니다.'); return; }
+
+    const currentList = (state.adminManagers && state.adminManagers.length > 0) ? state.adminManagers : state.managers;
+    if (currentList.length >= MAX_COMPANY_STAFF) {
+      alert('⚠️ 현재 임직원 정원(' + MAX_COMPANY_STAFF + '명)이 가득 찼습니다.');
+      return;
+    }
+
+    const name = prompt('임명할 사원 성함 (닉네임 / 고유번호):');
+    if (!name || !name.trim()) return;
+
+    const rolesHint = level >= 3 ? '수습사원, 베베사원, 줍줍사원, 부서팀장, 부대표, 대표이사' : '수습사원, 베베사원, 줍줍사원, 부서팀장, 부대표';
+    const role = prompt('부여할 직급을 입력하세요:\n[' + rolesHint + ']', '수습사원');
+    if (!role || !role.trim()) return;
+    if (level < 3 && role.includes('대표이사')) { alert('부대표는 대표이사 직급으로 임명할 수 없습니다.'); return; }
+
+    const contact = prompt('연락처 (인게임 번호 또는 디스코드 ID):');
+    if (!contact || !contact.trim()) return;
+
+    const { error } = await db.rpc('admin_add_manager', {
+      p_admin_code: getHrAuthToken(),
+      p_name: name.trim(),
+      p_role: role.trim(),
+      p_contact: contact.trim()
+    });
+    if (error) { alert('임명 실패: ' + error.message); return; }
+
+    await fetchSurfaceData();
+    showReceipt('신규 사원 임명 완료', '직급: ' + escapeHTML(role.trim()) + ' | 성함: ' + escapeHTML(name.trim()));
+  };
+})();
+// =========================================================
+// [통합 패치 Part 2-B] 관리 패널 렌더링 & 직급별 버튼 제어
+// =========================================================
+(function () {
+  const H = window._gcHrPatch;
+  if (!H) return;
+  const { MAX_COMPANY_STAFF, makeNode, getActorHrLevel, fixAdminInternalPriceColumn } = H;
+
+  const _origFetchHr = window.fetchSurfaceData;
+  window.fetchSurfaceData = async function () {
+    await _origFetchHr();
+    if (!state.adminCodeToken && getActorHrLevel() >= 1 && state.staffCodeToken) {
+      const { data } = await db.rpc('admin_get_managers_secure', { p_admin_code: state.staffCodeToken });
+      if (data) { state.adminManagers = data; renderAdminPanel(); }
+    }
+  };
+
+  const _origRenderAllHr = window.renderAll;
+  window.renderAll = function () {
+    _origRenderAllHr();
+    const level = getActorHrLevel();
+    const isStaff = Boolean(state.currentStaff);
+    const wsSwitcher = document.getElementById('workspaceSwitcher');
+    const wsTabAdminBtn = document.getElementById('wsTabAdminBtn');
+    const wsUserLabel = document.getElementById('workspaceUserLabel');
+
+    if (wsSwitcher) wsSwitcher.classList.toggle('hidden', !(isStaff || state.adminCodeToken));
+    if (wsTabAdminBtn) {
+      wsTabAdminBtn.classList.toggle('hidden', level < 1);
+      const labels = { 4: '🔒 총괄 관리자 패널', 3: '👑 대표이사 경영 패널', 2: '📊 부대표 운영·인사 패널', 1: '📋 부서팀장 관리 패널' };
+      if (labels[level]) wsTabAdminBtn.textContent = labels[level];
+    }
+    if (wsUserLabel && isStaff && !state.adminCodeToken) {
+      wsUserLabel.textContent = '접속 계정: ' + state.currentStaff.name + ' (' + state.currentStaff.role + ')';
+    }
+  };
+
+  const _origRenderAdminHr = window.renderAdminPanel;
+  window.renderAdminPanel = function () {
+    const level = getActorHrLevel();
+    if (level < 1) return;
+    _origRenderAdminHr();
+
+    const list = (state.adminManagers && state.adminManagers.length > 0) ? state.adminManagers : state.managers;
+    const isFull = list.length >= MAX_COMPANY_STAFF;
+
+    const mainTitle = document.getElementById('adminPanelMainTitle');
+    if (mainTitle && !state.adminCodeToken) {
+      const tMap = { 3: '👑 [대표이사 전용] 곡괭회사 경영 및 인사 총괄 패널', 2: '📊 [부대표 전용] 곡괭회사 운영 및 인사 관리 패널', 1: '📋 [부서팀장 전용] 곡괭회사 정산 및 팀원 근태 관리 패널' };
+      if (tMap[level]) mainTitle.textContent = tMap[level];
+    }
+
+    const itemsCard = document.getElementById('adminMasterItemsCard');
+    if (itemsCard && activeAdminSubTab === 'items') itemsCard.classList.toggle('hidden', level < 2);
+    const itemsSubTabBtn = document.querySelector('.admin-sub-tab-btn[data-subtab="items"]');
+    if (itemsSubTabBtn) itemsSubTabBtn.classList.toggle('hidden', level < 2);
+
+    const mgrCard = document.getElementById('adminMasterManagersCard');
+    const cardTitle = mgrCard?.querySelector('.card-title');
+    if (cardTitle) {
+      let capBadge = document.getElementById('staffCapacityBadge') || makeNode('span', { id: 'staffCapacityBadge', style: 'margin-left:8px;' });
+      if (!capBadge.parentNode) cardTitle.appendChild(capBadge);
+      capBadge.className = isFull ? 'badge badge-rejected' : 'badge badge-approved';
+      capBadge.textContent = '정원 ' + list.length + ' / ' + MAX_COMPANY_STAFF + '명';
+    }
+
+    const addMgrBtn = document.getElementById('adminAddManagerBtn');
+    if (addMgrBtn) {
+      addMgrBtn.classList.toggle('hidden', level < 2);
+      addMgrBtn.disabled = isFull;
+      addMgrBtn.textContent = isFull ? '🚫 정원 마감 (20/20명)' : '+ 신규 사원 임명 (' + list.length + '/' + MAX_COMPANY_STAFF + ')';
+    }
+
+    const mgrTbody = document.getElementById('adminManagerTableBody');
+    if (mgrTbody && list.length > 0) {
+      mgrTbody.innerHTML = '';
+      list.forEach(mgr => {
+        const id = Number(mgr.id);
+        const working = mgr.is_working !== false;
+        const targetIsCeo = (mgr.role || '').includes('대표이사');
+
+        const tdSecurity = makeNode('td');
+        if (mgr.staff_code) {
+          tdSecurity.appendChild(makeNode('div', { style: 'display:flex; flex-direction:column; gap:5px;' }, [
+            makeNode('div', { style: 'display:flex; align-items:center; gap:5px;' }, [
+              makeNode('span', { id: 'staff-code-mask-' + id, style: 'font-family:monospace; font-size:13px; font-weight:600; color:#334155;', textContent: 'STF-●●●●-●●●●' }),
+              makeNode('button', { type: 'button', className: 'btn btn-gray btn-sm', style: 'padding:2px 6px; font-size:11px;', textContent: '👁️ 보기', onclick: () => revealStaffCodeTemporarily(id, mgr.staff_code) }),
+              makeNode('button', { type: 'button', className: 'btn btn-dark btn-sm', style: 'padding:2px 6px; font-size:11px;', textContent: '복사', onclick: () => copyStaffCodeSilently(mgr.staff_code, mgr.name) })
+            ]),
+            makeNode('div', {}, makeNode('span', { className: mgr.is_device_bound ? 'badge badge-approved' : 'badge badge-wait', style: 'font-size:11px;', textContent: mgr.is_device_bound ? '🔒 기기 등록됨' : '미등록(대기)' }))
+          ]));
+        } else {
+          tdSecurity.appendChild(makeNode('span', { style: 'color:#94a3b8; font-size:12px;', textContent: '코드 미발급' }));
+        }
+
+        const btnWrap = makeNode('div', { style: 'display:flex; gap:4px; flex-wrap:wrap;' });
+        btnWrap.appendChild(makeNode('button', { type: 'button', className: working ? 'btn btn-gray btn-sm' : 'btn btn-green btn-sm', textContent: working ? '퇴근 처리' : '출근 처리', onclick: () => toggleManagerStatus(id) }));
+        if (level >= 1 && !(level < 3 && targetIsCeo)) btnWrap.appendChild(makeNode('button', { type: 'button', className: 'btn btn-blue btn-sm', textContent: '기기초기화', onclick: () => resetStaffDevice(id, mgr.name, false) }));
+        if (level >= 2 && !(level < 3 && targetIsCeo)) btnWrap.appendChild(makeNode('button', { type: 'button', className: 'btn btn-gold btn-sm', textContent: '코드재발급', onclick: () => resetStaffDevice(id, mgr.name, true) }));
+        if (level >= 2) btnWrap.appendChild(makeNode('button', { type: 'button', className: mgr.discord_id ? 'btn btn-blue btn-sm' : 'btn btn-dark btn-sm', textContent: mgr.discord_id ? '💬 디코ID ✓' : '💬 디코ID', onclick: () => editManagerDiscordIdPrompt(id, mgr.name) }));
+        if (level >= 3) btnWrap.appendChild(makeNode('button', { type: 'button', className: 'btn btn-red btn-sm', textContent: '해임', onclick: () => removeManager(id, mgr.name) }));
+
+        mgrTbody.appendChild(makeNode('tr', {}, [
+          makeNode('td', { style: 'font-size:13px; color:#64748b;', textContent: mgr.created_at ? new Date(mgr.created_at).toLocaleDateString('ko-KR') : '-' }),
+          makeNode('td', {}, H.buildManagerRoleNode(mgr)),
+          makeNode('td', {}, [makeNode('strong', { textContent: mgr.name }), ' ', makeNode('span', { className: working ? 'badge badge-approved' : 'badge badge-rejected', textContent: working ? '근무중' : '퇴근' })]),
+          makeNode('td', { textContent: mgr.contact || '-' }),
+          tdSecurity,
+          makeNode('td', {}, btnWrap)
+        ]));
+      });
+    }
+    fixAdminInternalPriceColumn();
+  };
+
+  if (state.currentStaff || state.adminCodeToken) setTimeout(() => renderAll(), 100);
+})();
