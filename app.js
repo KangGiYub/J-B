@@ -1396,3 +1396,257 @@ renderStaffWorkDashboard = function() {
     _origRenderStaffWorkDashboard();
     ordersData = allOrdersBackup;
 };
+// =========================================================
+// [J&B 홀딩스 패치 1/2] 6단계 직급 · 사내 내부단가 컬럼 · 권한 판별
+// =========================================================
+window._jbHrModule = (function () {
+  const MAX_STAFF = 20;
+  const ROLES = ['수습사원', '베베사원', '줍줍사원', '부서팀장', '부대표', '대표이사'];
+  const DEPTS = ['줍줍본부 (환경미화)', '베베본부 (산림벌목)', '제련·제작본부', '경영지원실'];
+
+  function el(tag, props, children) {
+    const node = document.createElement(tag);
+    if (props) {
+      Object.keys(props).forEach(k => {
+        if (k === 'className') node.className = props[k];
+        else if (k === 'textContent') node.textContent = props[k];
+        else if (k === 'style') node.style.cssText = props[k];
+        else if (k.startsWith('on') && typeof props[k] === 'function') node.addEventListener(k.slice(2).toLowerCase(), props[k]);
+        else if (props[k] != null) node.setAttribute(k, String(props[k]));
+      });
+    }
+    if (children) (Array.isArray(children) ? children : [children]).forEach(c => { if (c != null) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return node;
+  }
+
+  function getStaffHrLevel() {
+    if (!loggedInStaff || !loggedInStaff.role) return 0;
+    const r = String(loggedInStaff.role);
+    if (r.includes('대표이사')) return 3;
+    if (r.includes('부대표')) return 2;
+    if (r.includes('부서팀장')) return 1;
+    return 0;
+  }
+
+  // 관리자 모달 [품목/단가·재고·세트 관리] 표에 '사내 내부단가(원)' 컬럼 추가
+  function injectAdminInternalPrice() {
+    const tbody = document.getElementById('admin-items-body');
+    const thead = tbody?.closest('table')?.querySelector('thead tr');
+    if (!thead || !tbody) return;
+
+    if (!thead.querySelector('.jb-int-th')) {
+      const th = el('th', { className: 'p-3 text-right jb-int-th', textContent: '사내 내부단가(원)' });
+      thead.insertBefore(th, thead.children[5] || thead.lastElementChild);
+    }
+
+    Array.from(tbody.querySelectorAll('tr')).forEach(tr => {
+      if (tr.querySelector('.jb-int-td')) return;
+      const chk = tr.querySelector('.item-chk');
+      const id = chk ? Number(chk.value) : null;
+      const item = itemsData.find(i => Number(i.id) === id);
+      if (!item) return;
+
+      const inp = el('input', {
+        type: 'number',
+        id: 'edit-internal-' + id,
+        value: String(Number(item.internal_price) || 0),
+        min: '0',
+        className: 'border border-amber-300 bg-amber-50/40 rounded px-2 py-1 w-24 text-right font-bold text-amber-900'
+      });
+      tr.insertBefore(el('td', { className: 'p-3 jb-int-td' }, inp), tr.children[5] || tr.lastElementChild);
+    });
+  }
+
+  // 기존 품목 수정(updateItem) 시 internal_price 함께 저장되도록 확장
+  const _origUpdateItem = window.updateItem;
+  window.updateItem = async function (id) {
+    const intInput = document.getElementById('edit-internal-' + id);
+    if (intInput) {
+      const internal_price = Math.max(0, Number(intInput.value) || 0);
+      await db.from('jb_items').update({ internal_price }).eq('id', id);
+    }
+    await _origUpdateItem(id);
+  };
+
+  return { MAX_STAFF, ROLES, DEPTS, el, getStaffHrLevel, injectAdminInternalPrice };
+})();
+// =========================================================
+// [J&B 홀딩스 패치 2/2] 업무 터미널 내 임직원 관리 패널 (대표이사·부대표·부서팀장)
+// =========================================================
+(function () {
+  const M = window._jbHrModule;
+  if (!M) return;
+  const { MAX_STAFF, ROLES, DEPTS, el, getStaffHrLevel, injectAdminInternalPrice } = M;
+
+  // 업무 터미널 하단에 임직원 관리 섹션 렌더링
+  function renderStaffTerminalHrPanel() {
+    const modalBox = document.querySelector('#staff-work-modal > div');
+    if (!modalBox) return;
+
+    const lv = getStaffHrLevel();
+    let panel = document.getElementById('staff-terminal-hr-panel');
+    if (lv < 1) {
+      if (panel) panel.remove();
+      return;
+    }
+
+    if (!panel) {
+      panel = el('div', { id: 'staff-terminal-hr-panel', className: 'mt-6 pt-6 border-t-2 border-slate-200' });
+      const scrollArea = modalBox.querySelector('.overflow-y-auto') || modalBox;
+      scrollArea.appendChild(panel);
+    }
+    panel.innerHTML = '';
+
+    const rankTitle = lv === 3 ? '👑 대표이사 임직원 총괄 관리' : lv === 2 ? '📊 부대표 임직원·인사 관리' : '📋 부서팀장 팀원 출퇴근 관리';
+    const isFull = staffData.length >= MAX_STAFF;
+
+    panel.appendChild(el('div', { className: 'flex items-center justify-between mb-3 flex-wrap gap-2' }, [
+      el('div', {}, [
+        el('h4', { className: 'font-extrabold text-slate-900 text-base', textContent: rankTitle }),
+        el('p', { className: 'text-xs text-slate-500', textContent: lv === 3 ? '신규 채용, 직급 변경, PIN 초기화, 출퇴근 전환 및 해임 권한이 활성화되었습니다.' : lv === 2 ? '신규 채용, 직급 변경(대표이사 제외), PIN 초기화 및 출퇴근 전환이 가능합니다.' : '팀원 출퇴근 상태 전환 및 현황 조회가 가능합니다.' })
+      ]),
+      el('span', { className: 'text-xs font-extrabold px-3 py-1 rounded-full ' + (isFull ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-800'), textContent: '회사 정원: ' + staffData.length + ' / ' + MAX_STAFF + '명' })
+    ]));
+
+    // 부대표 이상(lv >= 2)일 때만 신규 임직원 추가 폼 표시
+    if (lv >= 2 && !isFull) {
+      const nameInp = el('input', { type: 'text', id: 'hr-new-name', placeholder: '닉네임', className: 'border rounded-lg px-2.5 py-1.5 text-xs font-bold w-24' });
+      const roleSel = el('select', { id: 'hr-new-role', className: 'border rounded-lg px-2 py-1.5 text-xs font-bold bg-white' },
+        (lv >= 3 ? ROLES : ROLES.filter(r => r !== '대표이사')).map(r => el('option', { value: r, textContent: r }))
+      );
+      const deptSel = el('select', { id: 'hr-new-dept', className: 'border rounded-lg px-2 py-1.5 text-xs bg-white' },
+        DEPTS.map(d => el('option', { value: d, textContent: d }))
+      );
+      const phoneInp = el('input', { type: 'text', id: 'hr-new-phone', placeholder: '연락처(010-...)', className: 'border rounded-lg px-2.5 py-1.5 text-xs w-28' });
+      const itemSel = el('select', { id: 'hr-new-item', className: 'border rounded-lg px-2 py-1.5 text-xs bg-white' },
+        [el('option', { value: '전체', textContent: '전체 품목' }), ...itemsData.map(i => el('option', { value: i.name, textContent: i.name }))]
+      );
+      const pinInp = el('input', { type: 'text', id: 'hr-new-pin', value: '1111', placeholder: 'PIN', className: 'border rounded-lg px-2 py-1.5 text-xs w-16 text-center font-mono' });
+      const addBtn = el('button', {
+        type: 'button',
+        className: 'bg-slate-900 hover:bg-slate-800 text-amber-400 font-extrabold text-xs px-3 py-1.5 rounded-lg',
+        textContent: '+ 사원 등록',
+        onclick: async () => {
+          const name = nameInp.value.trim();
+          const phone = phoneInp.value.trim();
+          if (!name || !phone) return alert('닉네임과 연락처를 입력해 주세요.');
+          const { error } = await db.rpc('jb_hr_add_staff', {
+            p_actor_id: loggedInStaff.id, p_actor_pin: loggedInStaff.pin,
+            p_name: name, p_role: roleSel.value, p_department: deptSel.value,
+            p_phone: phone, p_assigned_item: itemSel.value, p_new_pin: pinInp.value.trim() || '1111'
+          });
+          if (error) return alert('❌ ' + error.message);
+          await fetchAllData(true);
+          alert('✅ [' + name + '] 사원이 등록되었습니다.');
+        }
+      });
+
+      panel.appendChild(el('div', { className: 'flex flex-wrap items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 mb-3' }, [nameInp, roleSel, deptSel, phoneInp, itemSel, pinInp, addBtn]));
+    }
+
+    // 임직원 목록 테이블
+    const tbody = el('tbody', { className: 'divide-y divide-slate-200 bg-white text-xs' });
+    staffData.forEach(st => {
+      const isCeo = String(st.role || '').includes('대표이사');
+      const canEditRow = lv >= 3 || (lv === 2 && !isCeo);
+
+      const statusBtn = el('button', {
+        type: 'button',
+        className: 'px-2 py-1 rounded-full font-bold ' + (st.is_online ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'),
+        textContent: st.is_online ? '● 근무중' : '○ 퇴근',
+        onclick: async () => {
+          const { error } = await db.rpc('jb_hr_toggle_online', {
+            p_actor_id: loggedInStaff.id, p_actor_pin: loggedInStaff.pin,
+            p_target_id: st.id, p_is_online: !st.is_online
+          });
+          if (error) return alert('❌ ' + error.message);
+          await fetchAllData(true);
+        }
+      });
+
+      const nameNode = canEditRow ? el('input', { type: 'text', id: 'hr-name-' + st.id, value: st.name, className: 'border rounded px-1.5 py-1 w-20 font-bold' }) : el('strong', { textContent: st.name });
+      let roleNode;
+      if (canEditRow) {
+        const opts = lv >= 3 ? ROLES : ROLES.filter(r => r !== '대표이사');
+        roleNode = el('select', { id: 'hr-role-' + st.id, className: 'border rounded px-1.5 py-1 bg-white font-bold' },
+          (opts.includes(st.role) ? opts : [st.role, ...opts]).map(r => {
+            const o = el('option', { value: r, textContent: r });
+            if (r === st.role) o.selected = true;
+            return o;
+          })
+        );
+      } else {
+        roleNode = el('span', { className: 'bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded', textContent: st.role });
+      }
+
+      const deptNode = canEditRow
+        ? el('select', { id: 'hr-dept-' + st.id, className: 'border rounded px-1.5 py-1 bg-white' },
+            (DEPTS.includes(st.department) ? DEPTS : [st.department, ...DEPTS]).map(d => { const o = el('option', { value: d, textContent: d }); if (d === st.department) o.selected = true; return o; })
+          )
+        : el('span', { textContent: st.department || '-' });
+
+      const phoneNode = canEditRow ? el('input', { type: 'text', id: 'hr-phone-' + st.id, value: st.phone || '', className: 'border rounded px-1.5 py-1 w-24' }) : el('span', { textContent: st.phone || '-' });
+      const pinNode = canEditRow ? el('input', { type: 'text', id: 'hr-pin-' + st.id, value: st.pin_code || '1111', className: 'border rounded px-1.5 py-1 w-14 text-center font-mono' }) : el('span', { className: 'text-slate-400', textContent: '••••' });
+
+      const actWrap = el('div', { className: 'flex justify-center gap-1' });
+      if (canEditRow) {
+        actWrap.appendChild(el('button', {
+          type: 'button', className: 'bg-blue-600 text-white px-2 py-1 rounded font-bold', textContent: '저장',
+          onclick: async () => {
+            const { error } = await db.rpc('jb_hr_update_staff', {
+              p_actor_id: loggedInStaff.id, p_actor_pin: loggedInStaff.pin, p_target_id: st.id,
+              p_name: document.getElementById('hr-name-' + st.id).value.trim(),
+              p_role: document.getElementById('hr-role-' + st.id).value,
+              p_department: document.getElementById('hr-dept-' + st.id).value,
+              p_phone: document.getElementById('hr-phone-' + st.id).value.trim(),
+              p_assigned_item: st.assigned_item || '전체',
+              p_new_pin: document.getElementById('hr-pin-' + st.id).value.trim() || '1111'
+            });
+            if (error) return alert('❌ ' + error.message);
+            await fetchAllData(true);
+            alert('✅ 수정되었습니다.');
+          }
+        }));
+      }
+      if (lv >= 3 && Number(st.id) !== Number(loggedInStaff.id)) {
+        actWrap.appendChild(el('button', {
+          type: 'button', className: 'bg-rose-600 text-white px-2 py-1 rounded font-bold', textContent: '해임',
+          onclick: async () => {
+            if (!confirm('[' + st.name + '] 직원을 정말 해임하시겠습니까?')) return;
+            const { error } = await db.rpc('jb_hr_delete_staff', { p_actor_id: loggedInStaff.id, p_actor_pin: loggedInStaff.pin, p_target_id: st.id });
+            if (error) return alert('❌ ' + error.message);
+            await fetchAllData(true);
+          }
+        }));
+      }
+
+      tbody.appendChild(el('tr', {}, [
+        el('td', { className: 'p-2.5 text-center' }, statusBtn),
+        el('td', { className: 'p-2.5' }, nameNode),
+        el('td', { className: 'p-2.5' }, roleNode),
+        el('td', { className: 'p-2.5' }, deptNode),
+        el('td', { className: 'p-2.5' }, phoneNode),
+        el('td', { className: 'p-2.5 text-center' }, pinNode),
+        el('td', { className: 'p-2.5 text-center' }, actWrap)
+      ]));
+    });
+
+    const thead = el('thead', { className: 'bg-slate-100 text-slate-700 text-xs' },
+      el('tr', {}, ['근무상태', '이름', '직급', '소속 본부', '연락처', 'PIN', '관리'].map(h => el('th', { className: 'p-2.5 text-left', textContent: h })))
+    );
+    panel.appendChild(el('div', { className: 'overflow-x-auto border border-slate-200 rounded-xl' }, el('table', { className: 'w-full' }, [thead, tbody])));
+  }
+
+  // 기존 렌더링 함수에 연결
+  const _origRenderAdminItems = window.renderAdminItems;
+  window.renderAdminItems = function () {
+    _origRenderAdminItems();
+    injectAdminInternalPrice();
+  };
+
+  const _origRenderStaffDash = window.renderStaffWorkDashboard;
+  window.renderStaffWorkDashboard = function () {
+    _origRenderStaffDash();
+    renderStaffTerminalHrPanel();
+  };
+})();
