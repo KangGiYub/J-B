@@ -1657,7 +1657,7 @@ window._jbUpgradeModule = (function () {
   const STATUS_LIST = ['거래가능', '재고부족', '준비중', '매입중단', '판매중단', '거래중단'];
 
   async function syncRoadmapBadges() {
-    const { data } = await db.from('jb_settings').select('key, value').in('key', ['roadmap_1', 'roadmap_2', 'roadmap_3']);
+    const { data } = await db.rpc('jb_get_roadmap');
     if (!data) return;
     const map = {};
     data.forEach(r => { map[r.key] = r.value; });
@@ -1673,6 +1673,8 @@ window._jbUpgradeModule = (function () {
           : val === '준비중'
           ? 'text-amber-400 font-bold'
           : 'text-slate-400';
+        const adminSel = document.getElementById('admin-roadmap-' + idx);
+      if (adminSel) adminSel.value = val;
       }
     });
   }
