@@ -1711,7 +1711,7 @@ window._jbUpgradeModule = (function () {
     secTab.appendChild(box);
 
     document.getElementById('save-roadmap-btn').addEventListener('click', async () => {
-      const stages =;
+      const stages = new Array(1, 2, 3);
       for (let i = 0; i < stages.length; i++) {
         const idx = stages[i];
         const val = document.getElementById('admin-roadmap-' + idx).value;
