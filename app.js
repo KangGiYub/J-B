@@ -1650,3 +1650,391 @@ window._jbHrModule = (function () {
     renderStaffTerminalHrPanel();
   };
 })();
+// =========================================================
+// [J&B 홀딩스 통합 패치 1/2] 로드맵 제어 + 시세판 + 구매 직원선택
+// =========================================================
+window._jbUpgradeModule = (function () {
+  const STATUS_LIST = ['거래가능', '재고부족', '준비중', '매입중단', '판매중단', '거래중단'];
+
+  async function syncRoadmapBadges() {
+    const { data } = await db.from('jb_settings').select('key, value').in('key', ['roadmap_1', 'roadmap_2', 'roadmap_3']);
+    if (!data) return;
+    const map = {};
+    data.forEach(r => { map[r.key] = r.value; });
+
+    [1, 2, 3].forEach(idx => {
+      const val = map['roadmap_' + idx];
+      if (!val) return;
+      const badge = document.getElementById('roadmap-badge-' + idx);
+      if (badge) {
+        badge.textContent = (val === '가동중' ? '● ' : '○ ') + val;
+        badge.className = val === '가동중'
+          ? 'text-emerald-400 font-bold'
+          : val === '준비중'
+          ? 'text-amber-400 font-bold'
+          : 'text-slate-400';
+      }
+    });
+  }
+
+  function injectAdminRoadmapControl() {
+    const secTab = document.getElementById('admin-tab-security') || document.getElementById('setting-admin-pw')?.closest('.admin-tab-content');
+    if (!secTab || document.getElementById('jb-roadmap-admin-box')) return;
+
+    const box = document.createElement('div');
+    box.id = 'jb-roadmap-admin-box';
+    box.className = 'bg-slate-50 border border-slate-200 rounded-xl p-4 mt-4';
+    box.innerHTML = `
+      <h4 class="font-extrabold text-slate-900 text-sm mb-2">🚀 회사 확장 로드맵 단계별 상태 설정</h4>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+        <div>
+          <label class="font-bold text-slate-600 block mb-1">1단계. 환경미화 & 벌목</label>
+          <select id="admin-roadmap-1" class="w-full border rounded-lg px-2 py-1.5 bg-white font-bold">
+            <option value="가동중">가동중</option><option value="준비중">준비중</option><option value="확장예정">확장예정</option>
+          </select>
+        </div>
+        <div>
+          <label class="font-bold text-slate-600 block mb-1">2단계. 광물 제련 / 주괴</label>
+          <select id="admin-roadmap-2" class="w-full border rounded-lg px-2 py-1.5 bg-white font-bold">
+            <option value="가동중">가동중</option><option value="준비중" selected>준비중</option><option value="확장예정">확장예정</option>
+          </select>
+        </div>
+        <div>
+          <label class="font-bold text-slate-600 block mb-1">3단계. 특수 부품 / 무기제작</label>
+          <select id="admin-roadmap-3" class="w-full border rounded-lg px-2 py-1.5 bg-white font-bold">
+            <option value="가동중">가동중</option><option value="준비중">준비중</option><option value="확장예정" selected>확장예정</option>
+          </select>
+        </div>
+      </div>
+      <button type="button" id="save-roadmap-btn" class="mt-3 bg-slate-900 hover:bg-slate-800 text-amber-400 font-extrabold text-xs px-4 py-2 rounded-lg">로드맵 상태 저장</button>
+    `;
+    secTab.appendChild(box);
+
+    document.getElementById('save-roadmap-btn').addEventListener('click', async () => {
+      const stages =;
+      for (let i = 0; i < stages.length; i++) {
+        const idx = stages[i];
+        const val = document.getElementById('admin-roadmap-' + idx).value;
+        await db.rpc('jb_admin_update_setting', { p_password: currentAdminPw, p_key: 'roadmap_' + idx, p_value: val });
+      }
+      await syncRoadmapBadges();
+      alert('✅ 회사 확장 로드맵 상태가 반영되었습니다.');
+    });
+  }
+
+  window.renderPublicItems = function () {
+    const buyBody = document.getElementById('public-buy-items-body');
+    const sellBody = document.getElementById('public-sell-items-body');
+    const filtered = currentCategory === '전체' ? itemsData : itemsData.filter(i => i.category === currentCategory);
+
+    if (filtered.length === 0) {
+      buyBody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400 text-xs">등록된 품목이 없습니다.</td></tr>`;
+      sellBody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400 text-xs">등록된 품목이 없습니다.</td></tr>`;
+      return;
+    }
+
+    buyBody.innerHTML = filtered.map(item => {
+      const bSize = Number(item.bundle_size) || 100;
+      const isStopped = ['준비중', '매입중단', '거래중단'].includes(item.status);
+      const label = item.status === '매입중단' ? '매입중단' : item.status === '거래중단' ? '거래중단' : item.status === '준비중' ? '준비중' : '판매가능';
+      const badge = isStopped ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      return `<tr onclick="${isStopped ? `alert('현재 [${label}] 상태인 품목입니다.')` : `selectOrderItemAndType(${item.id}, '판매')`}" class="${isStopped ? 'opacity-60 cursor-not-allowed' : 'hover:bg-emerald-50/50 cursor-pointer'} transition">
+        <td class="py-3 px-4 text-xs font-bold text-slate-500">${item.category}</td>
+        <td class="py-3 px-4 font-extrabold text-slate-900">${item.name}</td>
+        <td class="py-3 px-4 text-center text-xs text-slate-600 font-semibold">${bSize.toLocaleString()}개 / 1세트</td>
+        <td class="py-3 px-4 text-right font-extrabold text-emerald-700">${item.buy_price.toLocaleString()}원</td>
+        <td class="py-3 px-4 text-center"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${badge}">${label}</span></td>
+      </tr>`;
+    }).join('');
+
+    sellBody.innerHTML = filtered.map(item => {
+      const maxLimit = getItemPurchaseLimit(item.id);
+      const breakdown = getStaffStockBreakdown(item.id);
+      const isStopped = ['준비중', '판매중단', '거래중단'].includes(item.status);
+      const badge = isStopped
+        ? 'bg-rose-50 text-rose-700 border-rose-200'
+        : item.status === '거래가능' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-amber-50 text-amber-700 border-amber-200';
+      return `<tr onclick="${isStopped ? `alert('현재 [${item.status}] 상태인 품목입니다.')` : `selectOrderItemAndType(${item.id}, '구매')`}" class="${isStopped ? 'opacity-60 cursor-not-allowed' : 'hover:bg-blue-50/50 cursor-pointer'} transition">
+        <td class="py-3 px-4 text-xs font-bold text-slate-500">${item.category}</td>
+        <td class="py-3 px-4 font-extrabold text-slate-900">${item.name}</td>
+        <td class="py-3 px-4 text-right font-extrabold text-blue-700">${item.sell_price.toLocaleString()}원</td>
+        <td class="py-3 px-4 text-right">
+          <div class="font-extrabold text-slate-900">총 ${item.stock.toLocaleString()}개 <span class="text-[11px] text-blue-700 font-bold">(최대 ${maxLimit.toLocaleString()}개)</span></div>
+          <div class="text-[11px] text-slate-500">${breakdown}</div>
+        </td>
+        <td class="py-3 px-4 text-center"><span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ${badge}">${item.status}</span></td>
+      </tr>`;
+    }).join('');
+  };
+
+  function ensureStaffHandlerSelect() {
+    const qtyInput = document.getElementById('order-qty');
+    if (!qtyInput) return;
+    let wrap = document.getElementById('order-handler-wrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'order-handler-wrap';
+      wrap.className = 'mt-3 bg-blue-50/70 border border-blue-200 rounded-xl p-2.5';
+      wrap.innerHTML = `
+        <label class="block text-xs font-extrabold text-blue-900 mb-1">👷 구매 담당 직원 선택 (재고 보유자 · 디스코드 자동 호출)</label>
+        <select id="order-handler-select" class="w-full border border-blue-300 rounded-lg px-2.5 py-1.5 text-xs font-bold bg-white text-slate-900"></select>
+      `;
+      const targetContainer = qtyInput.closest('div')?.parentElement || qtyInput.parentElement;
+      targetContainer.insertAdjacentElement('afterend', wrap);
+      document.getElementById('order-handler-select').addEventListener('change', () => calculateOrderTotal());
+    }
+
+    const orderType = document.querySelector('input[name="orderType"]:checked')?.value || '구매';
+    if (orderType !== '구매') {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+
+    const item = getSelectedOrderItem();
+    const sel = document.getElementById('order-handler-select');
+    const prev = sel.value;
+    if (!item) {
+      sel.innerHTML = '<option value="">품목을 먼저 선택하세요</option>';
+      return;
+    }
+
+    const holders = staffStocksData
+      .filter(s => Number(s.item_id) === Number(item.id) && Number(s.quantity) > 0)
+      .map(s => {
+        const st = staffData.find(x => Number(x.id) === Number(s.staff_id));
+        return st ? { staff: st, qty: Number(s.quantity) } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => Number(b.staff.is_online) - Number(a.staff.is_online) || b.qty - a.qty);
+
+    if (holders.length === 0) {
+      sel.innerHTML = '<option value="">개별 배정 재고 보유 직원 없음 (공용 재고)</option>';
+    } else {
+      sel.innerHTML = holders.map(h => {
+        const onlineTag = h.staff.is_online ? '🟢근무중' : '⚪퇴근';
+        return `<option value="${h.staff.name}" data-max="${h.qty}">${onlineTag} ${h.staff.name} (${h.staff.role}) — 보유 ${h.qty.toLocaleString()}개</option>`;
+      }).join('');
+      if (prev && holders.some(h => h.staff.name === prev)) sel.value = prev;
+    }
+  }
+
+  return { STATUS_LIST, syncRoadmapBadges, injectAdminRoadmapControl, ensureStaffHandlerSelect };
+})();
+// =========================================================
+// [J&B 홀딩스 통합 패치 2/2] 장바구니 담당자 연동 + 업무터미널 중단제어/디코ID
+// =========================================================
+(function () {
+  const U = window._jbUpgradeModule;
+  if (!U) return;
+  const { STATUS_LIST, syncRoadmapBadges, injectAdminRoadmapControl, ensureStaffHandlerSelect } = U;
+
+  const _prevCalcTotal = window.calculateOrderTotal;
+  window.calculateOrderTotal = function () {
+    ensureStaffHandlerSelect();
+    _prevCalcTotal();
+
+    const orderType = document.querySelector('input[name="orderType"]:checked')?.value || '구매';
+    const sel = document.getElementById('order-handler-select');
+    if (orderType === '구매' && sel && sel.selectedOptions[0]?.dataset?.max) {
+      const staffMax = Number(sel.selectedOptions[0].dataset.max);
+      const qtyInput = document.getElementById('order-qty');
+      const limitBadge = document.getElementById('order-limit-badge');
+      if (limitBadge) limitBadge.textContent = `선택 직원 보유 한도: ${staffMax.toLocaleString()}개`;
+      if (Number(qtyInput.value) > staffMax) {
+        qtyInput.value = staffMax;
+        _prevCalcTotal();
+      }
+    }
+  };
+
+  const _prevAddToCart = window.addToCart;
+  window.addToCart = function () {
+    const item = getSelectedOrderItem();
+    const orderType = document.querySelector('input[name="orderType"]:checked')?.value || '구매';
+    if (item) {
+      if (orderType === '판매' && ['준비중', '매입중단', '거래중단'].includes(item.status)) {
+        return alert(`현재 [${item.status}] 상태이므로 판매 신청이 불가합니다.`);
+      }
+      if (orderType === '구매' && ['준비중', '판매중단', '거래중단'].includes(item.status)) {
+        return alert(`현재 [${item.status}] 상태이므로 구매 신청이 불가합니다.`);
+      }
+    }
+    _prevAddToCart();
+    if (orderType === '구매' && item) {
+      const handlerName = document.getElementById('order-handler-select')?.value || '';
+      const target = cartItems.find(c => c.item_id === item.id && c.order_type === '구매');
+      if (target) {
+        target.handler_name = handlerName;
+        renderCart();
+      }
+    }
+  };
+
+  const _prevRenderCart = window.renderCart;
+  window.renderCart = function () {
+    _prevRenderCart();
+    const listEl = document.getElementById('cart-items-list');
+    if (!listEl || cartItems.length === 0) return;
+    Array.from(listEl.children).forEach((row, idx) => {
+      const c = cartItems[idx];
+      if (c && c.handler_name && !row.querySelector('.cart-handler-tag')) {
+        const tag = document.createElement('span');
+        tag.className = 'cart-handler-tag ml-1.5 text-[11px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded';
+        tag.textContent = '담당: ' + c.handler_name;
+        row.querySelector('div')?.appendChild(tag);
+      }
+    });
+  };
+
+  const _prevRenderStaffDash = window.renderStaffWorkDashboard;
+  window.renderStaffWorkDashboard = function () {
+    _prevRenderStaffDash();
+    if (!loggedInStaff) return;
+
+    const lv = window._jbHrModule ? window._jbHrModule.getStaffHrLevel() : 0;
+    const itemsBody = document.getElementById('staff-items-body');
+    const thead = itemsBody?.closest('table')?.querySelector('thead tr');
+
+    if (lv >= 1 && thead && itemsBody) {
+      if (!thead.querySelector('.jb-staff-status-th')) {
+        const th = document.createElement('th');
+        th.className = 'p-3 text-center jb-staff-status-th';
+        th.textContent = '거래 상태(중단 제어)';
+        thead.appendChild(th);
+      }
+
+      const assigned = loggedInStaff.assigned_item || '전체';
+      const myItems = assigned === '전체' ? itemsData : itemsData.filter(i => i.name === assigned);
+
+      Array.from(itemsBody.querySelectorAll('tr')).forEach((tr, idx) => {
+        const item = myItems[idx];
+        if (!item || tr.querySelector('.jb-staff-status-td')) return;
+
+        const td = document.createElement('td');
+        td.className = 'p-3 text-center jb-staff-status-td';
+        const sel = document.createElement('select');
+        sel.className = 'border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold bg-white';
+        STATUS_LIST.forEach(st => {
+          const opt = document.createElement('option');
+          opt.value = st;
+          opt.textContent = st;
+          if (item.status === st) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        sel.addEventListener('change', async () => {
+          const { error } = await db.rpc('jb_staff_update_item_status', {
+            p_staff_id: loggedInStaff.id,
+            p_pin: loggedInStaff.pin,
+            p_item_id: item.id,
+            p_status: sel.value
+          });
+          if (error) return alert('❌ ' + error.message);
+          await fetchAllData(true);
+          alert(`✅ [${item.name}] 상태가 [${sel.value}](으)로 변경되었습니다.`);
+        });
+        td.appendChild(sel);
+        tr.appendChild(td);
+      });
+    }
+
+    const hrPanel = document.getElementById('staff-terminal-hr-panel');
+    if (hrPanel && lv >= 2) {
+      const addForm = hrPanel.querySelector('.bg-slate-50');
+      if (addForm && !document.getElementById('hr-new-discord')) {
+        const discInp = document.createElement('input');
+        discInp.type = 'text';
+        discInp.id = 'hr-new-discord';
+        discInp.placeholder = '디스코드 ID (숫자)';
+        discInp.className = 'border rounded-lg px-2.5 py-1.5 text-xs w-32 font-mono';
+        const addBtn = addForm.querySelector('button');
+        addForm.insertBefore(discInp, addBtn);
+
+        const cloneBtn = addBtn.cloneNode(true);
+        addBtn.replaceWith(cloneBtn);
+        cloneBtn.addEventListener('click', async () => {
+          const name = document.getElementById('hr-new-name').value.trim();
+          const phone = document.getElementById('hr-new-phone').value.trim();
+          if (!name || !phone) return alert('닉네임과 연락처를 입력해 주세요.');
+          const { error } = await db.rpc('jb_hr_add_staff', {
+            p_actor_id: loggedInStaff.id,
+            p_actor_pin: loggedInStaff.pin,
+            p_name: name,
+            p_role: document.getElementById('hr-new-role').value,
+            p_department: document.getElementById('hr-new-dept').value,
+            p_phone: phone,
+            p_assigned_item: document.getElementById('hr-new-item').value,
+            p_new_pin: document.getElementById('hr-new-pin').value.trim() || '1111',
+            p_discord_id: discInp.value.trim()
+          });
+          if (error) return alert('❌ ' + error.message);
+          await fetchAllData(true);
+          alert('✅ [' + name + '] 사원 및 디스코드 ID가 등록되었습니다.');
+        });
+      }
+
+      const hrTable = hrPanel.querySelector('table');
+      if (hrTable && !hrTable.querySelector('.jb-hr-disc-th')) {
+        const hTr = hrTable.querySelector('thead tr');
+        const dTh = document.createElement('th');
+        dTh.className = 'p-2.5 text-left jb-hr-disc-th';
+        dTh.textContent = '디스코드 ID';
+        hTr.insertBefore(dTh, hTr.lastElementChild);
+
+        Array.from(hrTable.querySelectorAll('tbody tr')).forEach((tr, idx) => {
+          const st = staffData[idx];
+          if (!st) return;
+          const dTd = document.createElement('td');
+          dTd.className = 'p-2.5';
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.id = 'hr-disc-' + st.id;
+          inp.value = st.discord_id || '';
+          inp.placeholder = '18자리 숫자';
+          inp.className = 'border rounded px-1.5 py-1 w-28 text-xs font-mono';
+          dTd.appendChild(inp);
+          tr.insertBefore(dTd, tr.lastElementChild);
+
+          const saveBtn = tr.querySelector('button.bg-blue-600');
+          if (saveBtn) {
+            const newSave = saveBtn.cloneNode(true);
+            saveBtn.replaceWith(newSave);
+            newSave.addEventListener('click', async () => {
+              const { error } = await db.rpc('jb_hr_update_staff', {
+                p_actor_id: loggedInStaff.id,
+                p_actor_pin: loggedInStaff.pin,
+                p_target_id: st.id,
+                p_name: document.getElementById('hr-name-' + st.id).value.trim(),
+                p_role: document.getElementById('hr-role-' + st.id).value,
+                p_department: document.getElementById('hr-dept-' + st.id).value,
+                p_phone: document.getElementById('hr-phone-' + st.id).value.trim(),
+                p_assigned_item: st.assigned_item || '전체',
+                p_new_pin: document.getElementById('hr-pin-' + st.id).value.trim() || '1111',
+                p_discord_id: inp.value.trim()
+              });
+              if (error) return alert('❌ ' + error.message);
+              await fetchAllData(true);
+              alert('✅ 수정되었습니다.');
+            });
+          }
+        });
+      }
+    }
+  };
+
+  const _prevRenderAdminItems = window.renderAdminItems;
+  window.renderAdminItems = function () {
+    _prevRenderAdminItems();
+    itemsData.forEach(item => {
+      const sel = document.getElementById('edit-status-' + item.id);
+      if (!sel) return;
+      sel.innerHTML = STATUS_LIST.map(st => `<option value="${st}" ${item.status === st ? 'selected' : ''}>${st}</option>`).join('');
+    });
+    injectAdminRoadmapControl();
+  };
+
+  setTimeout(() => {
+    syncRoadmapBadges();
+    ensureStaffHandlerSelect();
+  }, 500);
+})();
