@@ -2293,6 +2293,121 @@ window._jbUpgradeModule = (function () {
   }
 })();
 // =========================================================
+// [J&B 홀딩스 확장 2-1] 내 신청 조회 모달 — 대기중 주문 직접 취소 연동
+// =========================================================
+(function initJbCustomerCancelOrder() {
+  const MY_ORDERS_KEY = 'jb_my_orders_v1';
+
+  // 1. 접수 시점의 연락처도 로컬에 함께 기록해 본인 확인 편의 보조
+  const _prevSubmitOrder = window.submitOrder;
+  window.submitOrder = async function (e) {
+    const contactVal = document.getElementById('order-contact')?.value.trim() || '';
+    await _prevSubmitOrder(e);
+    if (contactVal && document.getElementById('order-contact')?.value.trim() === '') {
+      try {
+        const list = JSON.parse(localStorage.getItem(MY_ORDERS_KEY) || '[]');
+        if (list.length > 0 && !list[0].customer_contact) {
+          list[0].customer_contact = contactVal;
+          localStorage.setItem(MY_ORDERS_KEY, JSON.stringify(list));
+        }
+      } catch {}
+    }
+  };
+
+  const _prevSubmitCartOrder = window.submitCartOrder;
+  window.submitCartOrder = async function (e) {
+    const contactVal = document.getElementById('order-contact')?.value.trim() || '';
+    const prevLen = (() => {
+      try { return JSON.parse(localStorage.getItem(MY_ORDERS_KEY) || '[]').length; } catch { return 0; }
+    })();
+
+    await _prevSubmitCartOrder(e);
+
+    if (contactVal && document.getElementById('order-contact')?.value.trim() === '') {
+      try {
+        const list = JSON.parse(localStorage.getItem(MY_ORDERS_KEY) || '[]');
+        const addedCount = Math.max(0, list.length - prevLen);
+        for (let i = 0; i < addedCount; i++) {
+          if (list[i] && !list[i].customer_contact) list[i].customer_contact = contactVal;
+        }
+        localStorage.setItem(MY_ORDERS_KEY, JSON.stringify(list));
+      } catch {}
+    }
+  };
+
+  // 2. 고객 본인 확인 후 대기중 주문 취소 처리
+  window.cancelMyJbOrder = async function (orderId, itemName, savedContact) {
+    const inputContact = prompt(
+      `[${itemName}] 거래 신청을 취소하시겠습니까?\n본인 확인을 위해 신청 시 입력한 연락처를 입력해 주세요:`,
+      savedContact || ''
+    );
+    if (!inputContact || !inputContact.trim()) return;
+
+    const { data: ok, error } = await db.rpc('jb_customer_cancel_order', {
+      p_order_id: Number(orderId),
+      p_customer_contact: inputContact.trim()
+    });
+
+    if (error) {
+      alert('취소 처리 중 오류가 발생했습니다: ' + error.message);
+      return;
+    }
+    if (!ok) {
+      alert('❌ 연락처가 일치하지 않거나, 이미 담당자가 진행중/완료 처리하여 취소할 수 없습니다.');
+      return;
+    }
+
+    alert(`✅ [${itemName}] 신청이 정상 취소되었습니다.`);
+    await fetchAllData(true);
+    if (typeof window.openMyOrdersModal === 'function') {
+      window.openMyOrdersModal();
+    }
+  };
+
+  // 3. 내 신청 조회 모달 열릴 때 '대기중' 건에 [신청 취소] 버튼 자동 삽입
+  const _prevOpenMyOrdersModal = window.openMyOrdersModal;
+  window.openMyOrdersModal = function () {
+    if (typeof _prevOpenMyOrdersModal === 'function') _prevOpenMyOrdersModal();
+
+    const listEl = document.getElementById('jb-my-orders-list');
+    if (!listEl) return;
+
+    let myLogs = [];
+    try {
+      myLogs = JSON.parse(localStorage.getItem(MY_ORDERS_KEY) || '[]');
+    } catch {}
+
+    const cards = Array.from(listEl.children);
+    myLogs.forEach((entry, idx) => {
+      const card = cards[idx];
+      if (!card || card.querySelector('.jb-cancel-order-btn')) return;
+
+      const liveMatch = (publicOrdersData || []).find(p =>
+        p.order_type === entry.order_type &&
+        p.item_name === entry.item_name &&
+        Number(p.total_price) === Number(entry.total_price) &&
+        p.status === '대기중'
+      );
+
+      if (!liveMatch || !liveMatch.id) return;
+
+      const footer = document.createElement('div');
+      footer.className = 'mt-2 pt-2 border-t border-slate-100 flex justify-end';
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'jb-cancel-order-btn bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg transition';
+      cancelBtn.textContent = '신청 취소';
+      cancelBtn.addEventListener('click', () => {
+        window.cancelMyJbOrder(liveMatch.id, entry.item_name, entry.customer_contact || '');
+      });
+
+      footer.appendChild(cancelBtn);
+      card.appendChild(footer);
+    });
+  };
+})();
+// =========================================================
 // [J&B 홀딩스 확장 3/3] 단골 품목 즐겨찾기(⭐) 상단 고정 카드
 // =========================================================
 (function initJbFavoriteItems() {
