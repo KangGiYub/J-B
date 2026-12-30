@@ -2040,3 +2040,420 @@ window._jbUpgradeModule = (function () {
     ensureStaffHandlerSelect();
   }, 500);
 })();
+// =========================================================
+// [J&B 홀딩스 확장 1/3] 장바구니 구매·판매 상계(차액) 자동 계산
+// =========================================================
+(function initJbCartNetSummary() {
+  const _origRenderCart = window.renderCart;
+  window.renderCart = function () {
+    if (typeof _origRenderCart === 'function') _origRenderCart();
+
+    const grandEl = document.getElementById('cart-grand-total');
+    if (!grandEl || !grandEl.parentElement) return;
+
+    let netBox = document.getElementById('jb-cart-net-summary');
+    if (!netBox) {
+      netBox = document.createElement('div');
+      netBox.id = 'jb-cart-net-summary';
+      netBox.className = 'mt-2 pt-2 border-t border-dashed border-slate-300 text-xs space-y-1';
+      grandEl.parentElement.insertAdjacentElement('afterend', netBox);
+    }
+
+    if (!Array.isArray(cartItems) || cartItems.length === 0) {
+      netBox.classList.add('hidden');
+      return;
+    }
+
+    let buySum = 0;
+    let sellSum = 0;
+    cartItems.forEach(c => {
+      const amt = Number(c.total_price) || 0;
+      if (c.order_type === '구매') buySum += amt;
+      else sellSum += amt;
+    });
+
+    const diff = buySum - sellSum;
+    let diffLabel = '⚖️ 최종 상계 차액 (0원)';
+    let diffValueText = '0 원';
+    let diffColorClass = 'text-slate-700';
+
+    if (diff > 0) {
+      diffLabel = '💰 최종 손님 지불액 (구매 - 판매)';
+      diffValueText = `${diff.toLocaleString()} 원`;
+      diffColorClass = 'text-blue-700';
+    } else if (diff < 0) {
+      diffLabel = '💵 최종 손님 수령액 (판매 - 구매)';
+      diffValueText = `${Math.abs(diff).toLocaleString()} 원`;
+      diffColorClass = 'text-emerald-700';
+    }
+
+    netBox.classList.remove('hidden');
+    netBox.innerHTML = '';
+
+    const rowBuy = document.createElement('div');
+    rowBuy.className = 'flex justify-between text-slate-600';
+    rowBuy.innerHTML = `<span>🛒 구매 합계 (손님 지불):</span><strong class="text-blue-700">${buySum.toLocaleString()} 원</strong>`;
+
+    const rowSell = document.createElement('div');
+    rowSell.className = 'flex justify-between text-slate-600';
+    rowSell.innerHTML = `<span>💰 판매 합계 (손님 수령):</span><strong class="text-emerald-700">${sellSum.toLocaleString()} 원</strong>`;
+
+    const rowDiff = document.createElement('div');
+    rowDiff.className = 'flex justify-between items-center pt-1 text-sm font-extrabold';
+    rowDiff.innerHTML = `<span class="text-slate-900">${diffLabel}</span><span class="${diffColorClass}">${diffValueText}</span>`;
+
+    netBox.appendChild(rowBuy);
+    netBox.appendChild(rowSell);
+    netBox.appendChild(rowDiff);
+  };
+})();
+// =========================================================
+// [J&B 홀딩스 확장 2/3] 손님용 '내 신청 조회' 원클릭 모달
+// =========================================================
+(function initJbMyOrdersModal() {
+  const MY_ORDERS_KEY = 'jb_my_orders_v1';
+
+  function getMySavedOrders() {
+    try {
+      const list = JSON.parse(localStorage.getItem(MY_ORDERS_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function recordMyOrders(entries) {
+    const existing = getMySavedOrders();
+    const nowIso = new Date().toISOString();
+    const stamped = entries.map(e => ({ ...e, createdAt: nowIso }));
+    localStorage.setItem(MY_ORDERS_KEY, JSON.stringify([...stamped, ...existing].slice(0, 40)));
+  }
+
+  const _origSubmitOrder = window.submitOrder;
+  window.submitOrder = async function (e) {
+    const item = typeof getSelectedOrderItem === 'function' ? getSelectedOrderItem() : null;
+    const orderType = document.querySelector('input[name="orderType"]:checked')?.value || '구매';
+    const quantity = parseInt(document.getElementById('order-qty')?.value, 10) || 1;
+    const customerName = document.getElementById('order-customer')?.value.trim() || '';
+    const isAnonymous = Boolean(document.getElementById('order-anonymous')?.checked);
+
+    await _origSubmitOrder(e);
+
+    if (item && document.getElementById('order-customer')?.value.trim() === '') {
+      const unitPrice = orderType === '구매' ? item.sell_price : item.buy_price;
+      recordMyOrders([{
+        order_type: orderType,
+        item_name: item.name,
+        quantity,
+        total_price: unitPrice * quantity,
+        customer_name: customerName,
+        is_anonymous: isAnonymous
+      }]);
+    }
+  };
+
+  const _origSubmitCartOrder = window.submitCartOrder;
+  window.submitCartOrder = async function (e) {
+    const snapshot = Array.isArray(cartItems) ? cartItems.map(c => ({ ...c })) : [];
+    const customerName = document.getElementById('order-customer')?.value.trim() || '';
+    const isAnonymous = Boolean(document.getElementById('order-anonymous')?.checked);
+
+    await _origSubmitCartOrder(e);
+
+    if (snapshot.length > 0 && Array.isArray(cartItems) && cartItems.length === 0) {
+      recordMyOrders(snapshot.map(c => ({
+        order_type: c.order_type,
+        item_name: c.item_name,
+        quantity: c.quantity,
+        total_price: c.total_price,
+        customer_name: customerName,
+        is_anonymous: isAnonymous
+      })));
+    }
+  };
+
+  function ensureMyOrdersModal() {
+    if (document.getElementById('jb-my-orders-modal')) return;
+    const modal = document.createElement('div');
+    modal.id = 'jb-my-orders-modal';
+    modal.className = 'fixed inset-0 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center z-50 p-4';
+    modal.innerHTML = `
+      <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden">
+        <div class="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
+          <div>
+            <h3 class="font-extrabold text-base">📋 내 거래 신청 현황 조회</h3>
+            <p class="text-xs text-slate-300 mt-0.5">현재 기기에서 신청한 내역과 배정된 담당자 연락처를 확인합니다.</p>
+          </div>
+          <button type="button" onclick="closeModal('jb-my-orders-modal')" class="text-slate-300 hover:text-white text-xl font-bold px-2">×</button>
+        </div>
+        <div id="jb-my-orders-list" class="p-4 max-h-[65vh] overflow-y-auto space-y-2.5 bg-slate-50"></div>
+        <div class="px-5 py-3 bg-white border-t border-slate-200 flex justify-between items-center">
+          <button type="button" id="jb-clear-my-orders-btn" class="text-xs font-bold text-rose-600 hover:underline">기록 비우기</button>
+          <button type="button" onclick="closeModal('jb-my-orders-modal')" class="bg-slate-900 text-white text-xs font-bold px-4 py-2 rounded-lg">닫기</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    document.getElementById('jb-clear-my-orders-btn').addEventListener('click', () => {
+      if (!confirm('이 기기에 저장된 내 신청 조회 기록을 비우시겠습니까?')) return;
+      localStorage.removeItem(MY_ORDERS_KEY);
+      window.openMyOrdersModal();
+    });
+  }
+
+  window.openMyOrdersModal = function () {
+    ensureMyOrdersModal();
+    const listEl = document.getElementById('jb-my-orders-list');
+    listEl.innerHTML = '';
+
+    const myLogs = getMySavedOrders();
+    if (myLogs.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'text-center py-10 text-xs text-slate-400 bg-white rounded-xl border border-dashed border-slate-300 leading-relaxed';
+      empty.textContent = '이 기기에서 신청한 거래 내역이 없습니다.';
+      listEl.appendChild(empty);
+    } else {
+      myLogs.forEach(entry => {
+        const liveMatch = (publicOrdersData || []).find(p =>
+          p.order_type === entry.order_type &&
+          p.item_name === entry.item_name &&
+          Number(p.total_price) === Number(entry.total_price)
+        );
+        const statusText = liveMatch ? liveMatch.status : '접수완료 / 처리확인중';
+        const handlerName = liveMatch?.processed_by || '';
+        const handlerInfo = handlerName ? (staffData || []).find(s => s.name === handlerName) : null;
+
+        const badgeClass =
+          statusText === '진행중' ? 'bg-blue-100 text-blue-800 border-blue-200' :
+          statusText === '완료' ? 'bg-emerald-100 text-emerald-800 border-emerald-200' :
+          statusText === '취소' ? 'bg-rose-100 text-rose-700 border-rose-200' :
+          'bg-amber-100 text-amber-800 border-amber-200';
+
+        const card = document.createElement('div');
+        card.className = 'bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'flex justify-between items-center mb-1.5';
+        const titleSpan = document.createElement('span');
+        titleSpan.className = `text-xs font-extrabold ${entry.order_type === '구매' ? 'text-blue-700' : 'text-emerald-700'}`;
+        titleSpan.textContent = `[${entry.order_type}] ${entry.item_name} (${Number(entry.quantity).toLocaleString()}개)`;
+        const statusSpan = document.createElement('span');
+        statusSpan.className = `text-[11px] font-bold px-2 py-0.5 rounded-full border ${badgeClass}`;
+        statusSpan.textContent = statusText;
+        topRow.append(titleSpan, statusSpan);
+
+        const midRow = document.createElement('div');
+        midRow.className = 'text-xs text-slate-600 flex justify-between items-center';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = `신청자: ${entry.customer_name}${entry.is_anonymous ? ' (익명)' : ''}`;
+        const priceStrong = document.createElement('strong');
+        priceStrong.className = 'text-slate-900';
+        priceStrong.textContent = `${Number(entry.total_price).toLocaleString()} 원`;
+        midRow.append(nameSpan, priceStrong);
+
+        card.append(topRow, midRow);
+
+        if (handlerName) {
+          const handlerRow = document.createElement('div');
+          handlerRow.className = 'mt-2 pt-2 border-t border-slate-100 flex justify-between items-center text-xs';
+          const hText = document.createElement('span');
+          hText.className = 'font-bold text-blue-700';
+          hText.textContent = `👷 배정 담당자: ${handlerName}${handlerInfo?.phone ? ` (${handlerInfo.phone})` : ''}`;
+          handlerRow.appendChild(hText);
+
+          if (handlerInfo?.phone) {
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg';
+            copyBtn.textContent = '번호 복사';
+            copyBtn.addEventListener('click', () => copyPhone(handlerInfo.phone));
+            handlerRow.appendChild(copyBtn);
+          }
+          card.appendChild(handlerRow);
+        }
+
+        listEl.appendChild(card);
+      });
+    }
+
+    const modal = document.getElementById('jb-my-orders-modal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  };
+
+  const staffBtn = document.getElementById('header-staff-btn');
+  if (staffBtn && !document.getElementById('jb-header-my-orders-btn')) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'jb-header-my-orders-btn';
+    btn.className = 'text-xs bg-white hover:bg-slate-100 text-slate-900 font-extrabold px-3 py-2 rounded-lg border border-slate-300 shadow-2xs transition';
+    btn.textContent = '📋 내 신청 조회';
+    btn.addEventListener('click', () => window.openMyOrdersModal());
+    staffBtn.parentElement.insertBefore(btn, staffBtn);
+  }
+})();
+// =========================================================
+// [J&B 홀딩스 확장 3/3] 단골 품목 즐겨찾기(⭐) 상단 고정 카드
+// =========================================================
+(function initJbFavoriteItems() {
+  const FAV_KEY = 'jb_fav_items_v1';
+
+  function getFavIds() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+      return Array.isArray(arr) ? arr.map(Number) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  window.toggleJbFavoriteItem = function (itemId, e) {
+    if (e) e.stopPropagation();
+    const id = Number(itemId);
+    const list = getFavIds();
+    const idx = list.indexOf(id);
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(id);
+    localStorage.setItem(FAV_KEY, JSON.stringify(list));
+    if (typeof window.renderPublicItems === 'function') window.renderPublicItems();
+  };
+
+  function renderFavoriteCard() {
+    const buyBody = document.getElementById('public-buy-items-body');
+    const anchorCard = buyBody?.closest('.bg-white') || buyBody?.closest('section');
+    if (!anchorCard || !anchorCard.parentElement) return;
+
+    let favCard = document.getElementById('jb-favorite-items-card');
+    if (!favCard) {
+      favCard = document.createElement('div');
+      favCard.id = 'jb-favorite-items-card';
+      favCard.className = 'bg-amber-50/60 border border-amber-300 rounded-2xl p-4 mb-5 shadow-2xs';
+      anchorCard.parentElement.insertBefore(favCard, anchorCard);
+    }
+
+    const favIds = getFavIds();
+    const favItems = (itemsData || []).filter(i => favIds.includes(Number(i.id)));
+
+    if (favItems.length === 0) {
+      favCard.classList.add('hidden');
+      return;
+    }
+
+    favCard.classList.remove('hidden');
+    favCard.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'flex items-center justify-between mb-2.5';
+    header.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="font-extrabold text-sm text-slate-900">⭐ 내 단골 품목 즐겨찾기</span>
+        <span class="text-[11px] font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full">${favItems.length}종 고정</span>
+      </div>
+      <span class="text-[11px] text-slate-500">버튼 클릭 시 우측 신청서에 바로 선택됩니다</span>
+    `;
+    favCard.appendChild(header);
+
+    const grid = document.createElement('div');
+    grid.className = 'grid grid-cols-1 sm:grid-cols-2 gap-2';
+
+    favItems.forEach(item => {
+      const id = Number(item.id);
+      const canSell = !['준비중', '매입중단', '거래중단'].includes(item.status);
+      const canBuy = !['준비중', '판매중단', '거래중단'].includes(item.status) && getItemPurchaseLimit(id) > 0;
+
+      const cardItem = document.createElement('div');
+      cardItem.className = 'bg-white border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2';
+
+      const leftDiv = document.createElement('div');
+      leftDiv.className = 'min-w-0';
+
+      const nameRow = document.createElement('div');
+      nameRow.className = 'flex items-center gap-1.5';
+
+      const unstarBtn = document.createElement('button');
+      unstarBtn.type = 'button';
+      unstarBtn.className = 'text-amber-500 text-sm cursor-pointer';
+      unstarBtn.title = '즐겨찾기 해제';
+      unstarBtn.textContent = '⭐';
+      unstarBtn.addEventListener('click', (ev) => window.toggleJbFavoriteItem(id, ev));
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'font-extrabold text-xs text-slate-900 truncate';
+      nameSpan.textContent = item.name;
+      nameRow.append(unstarBtn, nameSpan);
+
+      const priceDiv = document.createElement('div');
+      priceDiv.className = 'text-[11px] text-slate-500 mt-0.5';
+      priceDiv.textContent = `판매 ${Number(item.buy_price).toLocaleString()}원 / 구매 ${Number(item.sell_price).toLocaleString()}원`;
+      leftDiv.append(nameRow, priceDiv);
+
+      const rightDiv = document.createElement('div');
+      rightDiv.className = 'flex items-center gap-1 shrink-0';
+
+      const sellBtn = document.createElement('button');
+      sellBtn.type = 'button';
+      sellBtn.disabled = !canSell;
+      sellBtn.className = canSell
+        ? 'bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold px-2 py-1 rounded-lg'
+        : 'bg-slate-200 text-slate-400 text-[11px] font-bold px-2 py-1 rounded-lg cursor-not-allowed';
+      sellBtn.textContent = '판매';
+      sellBtn.addEventListener('click', () => selectOrderItemAndType(id, '판매'));
+
+      const buyBtn = document.createElement('button');
+      buyBtn.type = 'button';
+      buyBtn.disabled = !canBuy;
+      buyBtn.className = canBuy
+        ? 'bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold px-2 py-1 rounded-lg'
+        : 'bg-slate-200 text-slate-400 text-[11px] font-bold px-2 py-1 rounded-lg cursor-not-allowed';
+      buyBtn.textContent = '구매';
+      buyBtn.addEventListener('click', () => selectOrderItemAndType(id, '구매'));
+
+      rightDiv.append(sellBtn, buyBtn);
+      cardItem.append(leftDiv, rightDiv);
+      grid.appendChild(cardItem);
+    });
+
+    favCard.appendChild(grid);
+  }
+
+  function decoratePriceStars() {
+    const favIds = getFavIds();
+    ['public-buy-items-body', 'public-sell-items-body'].forEach(tbodyId => {
+      const tbody = document.getElementById(tbodyId);
+      if (!tbody) return;
+
+      Array.from(tbody.querySelectorAll('tr')).forEach(tr => {
+        if (tr.dataset.jbStarBound === '1') return;
+        const clickAttr = tr.getAttribute('onclick') || '';
+        const match = clickAttr.match(/selectOrderItemAndType\((\d+)/);
+        if (!match) return;
+
+        tr.dataset.jbStarBound = '1';
+        const itemId = Number(match[1]);
+        const isFav = favIds.includes(itemId);
+        const nameCell = tr.children[1];
+        if (!nameCell) return;
+
+        const starBtn = document.createElement('button');
+        starBtn.type = 'button';
+        starBtn.className = `mr-1.5 text-sm leading-none cursor-pointer ${isFav ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400'}`;
+        starBtn.title = isFav ? '즐겨찾기 해제' : '단골 품목 상단 고정';
+        starBtn.textContent = isFav ? '⭐' : '☆';
+        starBtn.addEventListener('click', (ev) => window.toggleJbFavoriteItem(itemId, ev));
+
+        nameCell.insertBefore(starBtn, nameCell.firstChild);
+        if (isFav) tr.classList.add('bg-amber-50/40');
+      });
+    });
+  }
+
+  const _origRenderPublicItems = window.renderPublicItems;
+  window.renderPublicItems = function () {
+    if (typeof _origRenderPublicItems === 'function') _origRenderPublicItems();
+    renderFavoriteCard();
+    decoratePriceStars();
+  };
+
+  renderFavoriteCard();
+  decoratePriceStars();
+})();
