@@ -2572,3 +2572,211 @@ window._jbUpgradeModule = (function () {
   renderFavoriteCard();
   decoratePriceStars();
 })();
+// =========================================================
+// [싹쓸이 운영 보완 1/2] 고객 시세판 검색 · 중단숨김 · 1세트 단가 병기
+// =========================================================
+(function initSsaksseuriPublicPriceOps() {
+  let searchKeyword = '';
+  let hideStoppedItems = false;
+
+  function ensurePriceFilterBar() {
+    const buyBody = document.getElementById('public-buy-items-body');
+    const anchorCard = buyBody?.closest('.bg-white') || buyBody?.closest('section');
+    if (!anchorCard || !anchorCard.parentElement || document.getElementById('ssak-price-toolbar')) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'ssak-price-toolbar';
+    bar.className = 'flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-3 mb-4 shadow-2xs';
+    bar.innerHTML = `
+      <div class="flex items-center gap-2 flex-1 min-w-[200px]">
+        <span class="text-sm">🔍</span>
+        <input type="text" id="ssak-item-search" placeholder="품목명 빠른 검색 (예: 원목, 알루미늄, 유황...)"
+          class="w-full text-xs border border-slate-300 rounded-lg px-3 py-1.5 font-semibold focus:outline-none focus:border-slate-900">
+      </div>
+      <label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition">
+        <input type="checkbox" id="ssak-hide-stopped" class="rounded text-slate-900">
+        <span>거래·매입·판매 중단 품목 숨기기</span>
+      </label>
+    `;
+
+    const favCard = document.getElementById('jb-favorite-items-card');
+    if (favCard) favCard.insertAdjacentElement('afterend', bar);
+    else anchorCard.parentElement.insertBefore(bar, anchorCard);
+
+    document.getElementById('ssak-item-search').addEventListener('input', (e) => {
+      searchKeyword = e.target.value.trim().toLowerCase();
+      window.renderPublicItems();
+    });
+    document.getElementById('ssak-hide-stopped').addEventListener('change', (e) => {
+      hideStoppedItems = e.target.checked;
+      window.renderPublicItems();
+    });
+  }
+
+  const _prevRenderPublicItems = window.renderPublicItems;
+  window.renderPublicItems = function () {
+    ensurePriceFilterBar();
+    const origItems = itemsData;
+    itemsData = origItems.filter(item => {
+      if (searchKeyword && !String(item.name || '').toLowerCase().includes(searchKeyword)) return false;
+      if (hideStoppedItems && ['준비중', '매입중단', '판매중단', '거래중단'].includes(item.status)) return false;
+      return true;
+    });
+    if (typeof _prevRenderPublicItems === 'function') _prevRenderPublicItems();
+    itemsData = origItems;
+
+    const attachSetPrice = (tbodyId, priceColIdx, priceKey) => {
+      const tbody = document.getElementById(tbodyId);
+      if (!tbody) return;
+      Array.from(tbody.querySelectorAll('tr')).forEach(tr => {
+        const match = (tr.getAttribute('onclick') || '').match(/selectOrderItemAndType\((\d+)/);
+        if (!match) return;
+        const item = origItems.find(i => Number(i.id) === Number(match[1]));
+        const priceCell = tr.children[priceColIdx];
+        if (!item || !priceCell || priceCell.querySelector('.ssak-set-price')) return;
+        const bSize = Number(item.bundle_size) || 100;
+        const unitVal = Number(item[priceKey]) || 0;
+        if (bSize > 1 && unitVal > 0) {
+          const sub = document.createElement('div');
+          sub.className = 'ssak-set-price text-[11px] font-normal text-slate-500 mt-0.5';
+          sub.textContent = `1세트: ${(unitVal * bSize).toLocaleString()}원`;
+          priceCell.appendChild(sub);
+        }
+      });
+    };
+    attachSetPrice('public-buy-items-body', 3, 'buy_price');
+    attachSetPrice('public-sell-items-body', 2, 'sell_price');
+  };
+
+  ensurePriceFilterBar();
+})();
+// =========================================================
+// [싹쓸이 운영 보완 2/2] 관리자 선택 품목 일괄 수정 · 상태변경 · 저장
+// =========================================================
+(function initSsaksseuriAdminSelectiveOps() {
+  function ensureAdminSelectivePanel() {
+    const tableWrap = document.getElementById('admin-items-body')?.closest('table')?.parentElement;
+    if (!tableWrap || document.getElementById('ssak-admin-selective-box')) return;
+
+    const box = document.createElement('div');
+    box.id = 'ssak-admin-selective-box';
+    box.className = 'bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 mb-3 text-xs space-y-2.5';
+    box.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-200/80">
+        <div class="flex items-center gap-2">
+          <span class="font-extrabold text-amber-900">⚡ 선택 품목 일괄 관리 도구</span>
+          <span id="ssak-selected-count" class="bg-amber-200 text-amber-950 font-extrabold px-2 py-0.5 rounded-full">0개 선택됨</span>
+        </div>
+        <button type="button" id="ssak-bulk-save-edited-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-extrabold px-3 py-1.5 rounded-lg">💾 체크된 항목 수정 일괄저장</button>
+      </div>
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+        <div class="flex flex-wrap items-center gap-1.5 bg-white/80 p-2 rounded-lg border border-amber-200">
+          <span class="font-bold text-slate-700">💰 단가:</span>
+          <select id="ssak-bulk-target" class="border rounded px-2 py-1 bg-white font-bold">
+            <option value="both">판매가+구매가</option><option value="buy">손님 판매가</option><option value="sell">손님 구매가</option><option value="internal">사내 내부단가</option>
+          </select>
+          <select id="ssak-bulk-mode" class="border rounded px-2 py-1 bg-white font-bold">
+            <option value="amount">+/- 원</option><option value="percent">+/- %</option><option value="fixed">지정가 통일</option>
+          </select>
+          <input type="number" id="ssak-bulk-val" placeholder="값" class="border rounded px-2 py-1 w-20 text-right font-bold">
+          <button type="button" id="ssak-bulk-price-btn" class="bg-slate-900 text-amber-400 font-extrabold px-2.5 py-1 rounded">적용</button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 bg-white/80 p-2 rounded-lg border border-amber-200">
+          <span class="font-bold text-slate-700">🏷️ 속성:</span>
+          <select id="ssak-bulk-attr-type" class="border rounded px-2 py-1 bg-white font-bold">
+            <option value="status">거래상태</option><option value="category">카테고리</option><option value="bundle_size">1세트 개수</option>
+          </select>
+          <select id="ssak-bulk-status-val" class="border rounded px-2 py-1 bg-white font-bold">
+            <option value="거래가능">거래가능</option><option value="재고부족">재고부족</option><option value="매입중단">매입중단</option><option value="판매중단">판매중단</option><option value="거래중단">거래중단</option><option value="준비중">준비중</option>
+          </select>
+          <select id="ssak-bulk-cat-val" class="hidden border rounded px-2 py-1 bg-white font-bold">
+            <option value="원자재">원자재</option><option value="제련/주괴">제련/주괴</option><option value="부품/제작">부품/제작</option>
+          </select>
+          <input type="number" id="ssak-bulk-bundle-val" value="100" min="1" class="hidden border rounded px-2 py-1 w-20 text-right font-bold">
+          <button type="button" id="ssak-bulk-attr-btn" class="bg-emerald-700 text-white font-extrabold px-2.5 py-1 rounded">일괄변경</button>
+        </div>
+      </div>`;
+    tableWrap.parentElement.insertBefore(box, tableWrap);
+
+    const getIds = () => Array.from(document.querySelectorAll('.item-chk:checked')).map(cb => Number(cb.value));
+    tableWrap.addEventListener('change', (e) => {
+      if (e.target.type === 'checkbox') setTimeout(() => {
+        const el = document.getElementById('ssak-selected-count');
+        if (el) el.textContent = `${getIds().length}개 선택됨`;
+      }, 10);
+    });
+
+    const attrSel = document.getElementById('ssak-bulk-attr-type');
+    attrSel.addEventListener('change', () => {
+      document.getElementById('ssak-bulk-status-val').classList.toggle('hidden', attrSel.value !== 'status');
+      document.getElementById('ssak-bulk-cat-val').classList.toggle('hidden', attrSel.value !== 'category');
+      document.getElementById('ssak-bulk-bundle-val').classList.toggle('hidden', attrSel.value !== 'bundle_size');
+    });
+
+    document.getElementById('ssak-bulk-save-edited-btn').addEventListener('click', async () => {
+      const ids = getIds();
+      if (!ids.length) return alert('체크박스를 먼저 선택해 주세요.');
+      if (!confirm(`선택한 ${ids.length}개 품목의 수정 내용을 일괄 저장할까요?`)) return;
+      for (const id of ids) {
+        const payload = {
+          category: document.getElementById(`edit-cat-${id}`)?.value,
+          name: document.getElementById(`edit-name-${id}`)?.value.trim(),
+          buy_price: Number(document.getElementById(`edit-buy-${id}`)?.value) || 0,
+          sell_price: Number(document.getElementById(`edit-sell-${id}`)?.value) || 0,
+          bundle_size: Math.max(1, Number(document.getElementById(`edit-bundle-${id}`)?.value) || 100),
+          stock: Number(document.getElementById(`edit-stock-${id}`)?.value) || 0,
+          status: document.getElementById(`edit-status-${id}`)?.value
+        };
+        const intInp = document.getElementById(`edit-internal-${id}`);
+        if (intInp) payload.internal_price = Math.max(0, Number(intInp.value) || 0);
+        await db.from('jb_items').update(payload).eq('id', id);
+      }
+      if (document.activeElement) document.activeElement.blur();
+      pendingRealtimeSync = false;
+      await fetchAllData(true);
+      alert(`✅ ${ids.length}개 품목 일괄 저장 완료!`);
+    });
+
+    document.getElementById('ssak-bulk-price-btn').addEventListener('click', async () => {
+      const ids = getIds();
+      const target = document.getElementById('ssak-bulk-target').value;
+      const mode = document.getElementById('ssak-bulk-mode').value;
+      const val = Number(document.getElementById('ssak-bulk-val').value);
+      if (!ids.length) return alert('체크박스를 먼저 선택해 주세요.');
+      if (Number.isNaN(val) || (mode !== 'fixed' && val === 0)) return alert('올바른 숫자를 입력해 주세요.');
+      if (!confirm(`선택한 ${ids.length}개 품목의 단가를 일괄 조정할까요?`)) return;
+      const calc = (b) => Math.max(0, mode === 'fixed' ? Math.round(val) : mode === 'percent' ? Math.round(b * (1 + val / 100)) : b + val);
+      for (const id of ids) {
+        const it = itemsData.find(i => Number(i.id) === id);
+        if (!it) continue;
+        const p = {};
+        if (target === 'both' || target === 'buy') p.buy_price = calc(Number(it.buy_price) || 0);
+        if (target === 'both' || target === 'sell') p.sell_price = calc(Number(it.sell_price) || 0);
+        if (target === 'internal') p.internal_price = calc(Number(it.internal_price) || 0);
+        await db.from('jb_items').update(p).eq('id', id);
+      }
+      document.getElementById('ssak-bulk-val').value = '';
+      await fetchAllData(true);
+      alert(`✅ ${ids.length}개 품목 단가 반영 완료!`);
+    });
+
+    document.getElementById('ssak-bulk-attr-btn').addEventListener('click', async () => {
+      const ids = getIds();
+      if (!ids.length) return alert('체크박스를 먼저 선택해 주세요.');
+      const attr = attrSel.value;
+      const p = attr === 'status' ? { status: document.getElementById('ssak-bulk-status-val').value }
+        : attr === 'category' ? { category: document.getElementById('ssak-bulk-cat-val').value }
+        : { bundle_size: Math.max(1, Number(document.getElementById('ssak-bulk-bundle-val').value) || 100) };
+      if (!confirm(`선택한 ${ids.length}개 품목의 속성을 일괄 변경할까요?`)) return;
+      await db.from('jb_items').update(p).in('id', ids);
+      await fetchAllData(true);
+      alert(`✅ ${ids.length}개 품목 속성 일괄 변경 완료!`);
+    });
+  }
+
+  const _prevRenderAdminItems = window.renderAdminItems;
+  window.renderAdminItems = function () {
+    if (typeof _prevRenderAdminItems === 'function') _prevRenderAdminItems();
+    ensureAdminSelectivePanel();
+  };
+})();
