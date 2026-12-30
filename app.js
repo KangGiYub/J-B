@@ -362,7 +362,7 @@ async function submitOrder(e) {
 
     if (error) return alert('접수 중 오류가 발생했습니다: ' + error.message);
 
-    alert(`✅ J&B 홀딩스에 [${orderType}] 예약이 접수되었습니다!${isAnonymous ? '\n(홈페이지 현황판에는 익명으로 보호 표시됩니다.)' : ''}`);
+   alert(`✅ [싹쓸이]에 [${orderType}] 예약이 접수되었습니다!${isAnonymous ? '\n(홈페이지 현황판에는 익명으로 보호 표시됩니다.)' : ''}`);
     document.getElementById('order-form').reset();
     calculateOrderTotal();
     await fetchAllData(true);
@@ -700,14 +700,14 @@ async function testWebhook(type) {
 
     const isBuy = type === 'buy';
     const payload = {
-        username: "J&B 홀딩스 접수알리미",
+        username: "싹쓸이 접수알리미",
         embeds: [{
             title: isBuy ? "💰 [테스트] 판매하기 채널 웹훅 연동 성공!" : "🛒 [테스트] 구매하기 채널 웹훅 연동 성공!",
             description: isBuy
                 ? "앞으로 손님이 자원을 [판매하기]로 신청하면 이 채널로 알림이 도착합니다."
                 : "앞으로 손님이 물품을 [구매하기]로 신청하면 이 채널로 알림이 도착합니다.",
             color: isBuy ? 3066993 : 3447003,
-            footer: { text: "J&B 홀딩스 (줍고 베는 종합상회)" },
+            footer: { text: "싹쓸이 (환경미화 · 산림벌목 종합회사)" },
             timestamp: new Date().toISOString()
         }]
     };
